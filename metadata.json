@@ -1,0 +1,6 @@
+{
+  "name": "ShortStay.com — Malazi Bookings",
+  "description": "Tanzania-first OTA and booking engine with nTZS escrow payments, host extranet, onboarding wizard, and role-gated admin console.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

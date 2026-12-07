@@ -1,0 +1,651 @@
+{
+  "entities": {
+    "UserPublicProfile": {
+      "title": "UserPublicProfile",
+      "description": "Non-PII user display profile, RBAC role, and storefront preferences.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "role": {
+          "type": "string",
+          "enum": ["guest", "host", "admin"]
+        },
+        "hostActivated": {
+          "type": "boolean"
+        },
+        "currency": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 6
+        },
+        "lang": {
+          "type": "string",
+          "enum": ["en", "sw"]
+        },
+        "wishlist": {
+          "type": "array",
+          "description": "Bounded list of up to 50 saved property IDs."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "role", "hostActivated", "currency", "lang", "wishlist", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated PII record for a user (email, phone, KYC identifiers).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "kycType": {
+          "type": "string",
+          "enum": ["individual", "business"]
+        },
+        "brela": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "tin": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Admin RBAC membership document stored outside user-editable profiles.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "adminRole": {
+          "type": "string",
+          "enum": ["super", "operations", "finance", "trust", "support", "content"]
+        },
+        "grantedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "adminRole", "grantedAt"]
+    },
+    "PropertyListing": {
+      "title": "PropertyListing",
+      "description": "Published or host/admin-managed stay listing.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 80
+        },
+        "hostUid": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 80
+        },
+        "number": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "type": {
+          "type": "string",
+          "enum": ["Apartment", "Homes", "Hotel", "Lodge", "Villa"]
+        },
+        "city": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "region": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "area": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "status": {
+          "type": "string",
+          "enum": ["open", "snoozed", "closed"]
+        },
+        "vibe": {
+          "type": "string",
+          "enum": ["beach", "safari", "city", "culture"]
+        },
+        "basePriceUSD": {
+          "type": "number"
+        },
+        "cleaningFeeUSD": {
+          "type": "number"
+        },
+        "currency": {
+          "type": "string",
+          "enum": ["USD", "TZS"]
+        },
+        "about": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "maxGuests": {
+          "type": "integer"
+        },
+        "bedrooms": {
+          "type": "integer"
+        },
+        "bathrooms": {
+          "type": "integer"
+        },
+        "amenities": {
+          "type": "array",
+          "description": "Bounded list of up to 30 property amenities."
+        },
+        "imageUrls": {
+          "type": "array",
+          "description": "Bounded list of up to 12 HTTPS or relative image URLs."
+        },
+        "quality": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "hostUid",
+        "name",
+        "number",
+        "type",
+        "city",
+        "area",
+        "status",
+        "vibe",
+        "basePriceUSD",
+        "currency",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BookingRecord": {
+      "title": "BookingRecord",
+      "description": "Guest stay reservation (supports unauthenticated guest booking creation and admin Extranet lifecycle updates).",
+      "type": "object",
+      "properties": {
+        "ref": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 40
+        },
+        "propertyId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 80
+        },
+        "propertyName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "roomTypeId": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "ratePlanId": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "guestUid": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "hostUid": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "guestName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "guestEmail": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "guestPhone": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "specialRequests": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "checkIn": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "maxLength": 10
+        },
+        "checkOut": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "maxLength": 10
+        },
+        "rooms": {
+          "type": "integer"
+        },
+        "adults": {
+          "type": "integer"
+        },
+        "totalTZS": {
+          "type": "integer"
+        },
+        "commissionTZS": {
+          "type": "integer"
+        },
+        "hostNetTZS": {
+          "type": "integer"
+        },
+        "paymentMethod": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "escrow": {
+          "type": "string",
+          "enum": ["held", "released", "refunded", "part-released"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "confirmed", "checked_in", "completed", "cancelled", "no_show"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ref",
+        "propertyId",
+        "propertyName",
+        "roomTypeId",
+        "ratePlanId",
+        "guestUid",
+        "hostUid",
+        "guestName",
+        "checkIn",
+        "checkOut",
+        "rooms",
+        "adults",
+        "totalTZS",
+        "commissionTZS",
+        "hostNetTZS",
+        "paymentMethod",
+        "escrow",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AvailabilityOverrideDoc": {
+      "title": "AvailabilityOverrideDoc",
+      "description": "Daily rate, open/blocked toggle, and minimum stay rule override for a property unit.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "propertyId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 80
+        },
+        "roomTypeId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 80
+        },
+        "date": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "maxLength": 10
+        },
+        "blocked": {
+          "type": "boolean"
+        },
+        "priceUSD": {
+          "type": "number"
+        },
+        "minStay": {
+          "type": "integer"
+        },
+        "updatedBy": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "propertyId", "roomTypeId", "date", "blocked", "updatedBy", "updatedAt"]
+    },
+    "MessageDoc": {
+      "title": "MessageDoc",
+      "description": "Reservation-linked inquiry or reply message between guest, host, and admin.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 80
+        },
+        "bookingRef": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 40
+        },
+        "propertyId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 80
+        },
+        "propertyName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "guestUid": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "guestName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "hostUid": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "senderRole": {
+          "type": "string",
+          "enum": ["guest", "host", "admin", "platform"]
+        },
+        "senderName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "readByAdmin": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "bookingRef",
+        "propertyId",
+        "propertyName",
+        "guestUid",
+        "guestName",
+        "hostUid",
+        "senderRole",
+        "senderName",
+        "body",
+        "readByAdmin",
+        "createdAt"
+      ]
+    },
+    "ReviewRecord": {
+      "title": "ReviewRecord",
+      "description": "Verified stay review written after check-out, with optional host/admin public reply.",
+      "type": "object",
+      "properties": {
+        "ref": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 40
+        },
+        "propertyId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 80
+        },
+        "authorUid": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "hostUid": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "guestName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "score": {
+          "type": "number"
+        },
+        "liked": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "disliked": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "reply": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "published": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ref", "propertyId", "authorUid", "hostUid", "guestName", "score", "liked", "published", "createdAt", "updatedAt"]
+    },
+    "PartnerApplication": {
+      "title": "PartnerApplication",
+      "description": "Host listing, KYC, rename, or damage claim application awaiting admin moderation.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 64
+        },
+        "applicantUid": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["listing", "kyc", "claim", "rename", "review"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "denied"]
+        },
+        "hostName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "propertyName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "city": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "applicantUid", "kind", "status", "hostName", "createdAt", "updatedAt"]
+    },
+    "OnboardingDraftDoc": {
+      "title": "OnboardingDraftDoc",
+      "description": "Saved property registration wizard progress owned by a host.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "stepIndex": {
+          "type": "integer"
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "city": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "propertyName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "priceUSD": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "stepIndex", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPublicProfile" },
+      "description": "Non-PII user preferences, RBAC role ('guest' | 'host' | 'admin'), wishlist, and hosting activation flag."
+    },
+    "/users/{userId}/private/{infoId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Owner-isolated PII record containing email, phone, and KYC details."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Server-checked admin RBAC permissions."
+    },
+    "/properties/{propertyId}": {
+      "schema": { "$ref": "#/entities/PropertyListing" },
+      "description": "Property listings across Tanzania."
+    },
+    "/bookings/{bookingId}": {
+      "schema": { "$ref": "#/entities/BookingRecord" },
+      "description": "Guest bookings (including guest checkouts without sign-in) and escrow state."
+    },
+    "/availability/{availId}": {
+      "schema": { "$ref": "#/entities/AvailabilityOverrideDoc" },
+      "description": "Nightly rates, open/blocked dates, and min-stay overrides per unit."
+    },
+    "/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/MessageDoc" },
+      "description": "Reservation-linked messages between guests, hosts, and admin."
+    },
+    "/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/ReviewRecord" },
+      "description": "Verified stay reviews and host/admin public replies."
+    },
+    "/applications/{applicationId}": {
+      "schema": { "$ref": "#/entities/PartnerApplication" },
+      "description": "Host listing and KYC verification queue."
+    },
+    "/drafts/{userId}": {
+      "schema": { "$ref": "#/entities/OnboardingDraftDoc" },
+      "description": "Host property registration draft."
+    }
+  }
+}
