@@ -26,7 +26,7 @@ import {
   releaseHold,
 } from '../lib/engine';
 import { createFirestoreBooking, updateFirestoreBookingStatus } from '../lib/firestoreSync';
-import type { Booking, PassType } from '../types/shortstay';
+import type { Booking } from '../types/shortstay';
 import { ModalSheet, SceneArtwork, fmtDate, fmtTZS, fmtUSD2 } from '../components/ui';
 
 const STEPS = ['Your selection', 'Your details', 'Final step: pay', 'Done'];
@@ -275,10 +275,10 @@ export function CheckoutPage() {
   if (!co) {
     return (
       <div className="max-w-[1100px] mx-auto px-4 py-12">
-        <div className="bg-white border border-[#E2E8F0] rounded-[24px] p-12 text-center space-y-3">
-          <h2 className="font-display text-2xl font-bold">Nothing selected yet</h2>
-          <p className="text-sm text-[#475569]">Pick a stay and press “I&apos;ll reserve”.</p>
-          <a href="#search" className="inline-block px-6 py-3 rounded-full bg-[#D90429] text-white font-semibold">
+        <div className="bg-white border-2 border-[#DBD6CE] rounded-[20px] p-12 text-center space-y-3">
+          <h2 className="font-display text-2xl font-bold text-[#000000]">Nothing selected yet</h2>
+          <p className="text-sm font-medium text-[#374151]">Pick a stay and press “I&apos;ll reserve”.</p>
+          <a href="#search" className="inline-block px-6 py-3 rounded-full bg-[#369BED] hover:bg-[#228BE6] text-[#000000] font-bold">
             Find a stay
           </a>
         </div>
@@ -354,107 +354,81 @@ export function CheckoutPage() {
 
   return (
     <div className="max-w-[1100px] mx-auto px-4 sm:px-6 py-8">
-      <div className="flex flex-wrap items-center gap-3 text-sm font-semibold mb-6">
+      <div className="flex flex-wrap items-center gap-3 text-sm font-bold mb-6">
         {STEPS.map((label, idx) => (
           <React.Fragment key={label}>
             <span
-              className={`inline-flex items-center gap-1.5 pb-1 border-b-2 ${
+              className={`inline-flex items-center gap-2 pb-1.5 border-b-2 ${
                 idx < co.step
                   ? 'text-[#15803D] border-transparent'
                   : idx === co.step
-                    ? 'text-[#0F172A] border-[#D90429]'
-                    : 'text-[#94A3B8] border-transparent'
+                    ? 'text-[#000000] border-[#369BED]'
+                    : 'text-[#5A6472] border-transparent'
               }`}
             >
-              {idx < co.step ? <Check className="w-4 h-4" /> : <span>{idx + 1}</span>}
+              <span
+                className={`w-6 h-6 rounded-full text-xs grid place-items-center font-bold ${
+                  idx < co.step
+                    ? 'bg-[#15803D] text-white'
+                    : idx === co.step
+                      ? 'bg-[#369BED] text-[#000000]'
+                      : 'bg-[#DBD6CE] text-[#000000]'
+                }`}
+              >
+                {idx < co.step ? <Check className="w-3.5 h-3.5" /> : idx + 1}
+              </span>
               <span>{label}</span>
             </span>
-            {idx < STEPS.length - 1 && <span className="text-[#94A3B8]">—</span>}
+            {idx < STEPS.length - 1 && <span className="text-[#5A6472]">—</span>}
           </React.Fragment>
         ))}
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_380px] gap-8 items-start">
-        <section className="bg-white border border-[#E2E8F0] rounded-[24px] p-6 shadow-xs">
+        <section className="bg-white border-2 border-[#DBD6CE] rounded-[20px] p-5 sm:p-7 shadow-xs">
           {co.step === 0 && (
             <div className="space-y-6">
-              <div>
-                <div className="text-xs font-bold uppercase tracking-wider text-[#475569] mb-2">Pass type</div>
-                <div className="grid grid-cols-3 gap-2">
-                  {(Object.entries(PASSES) as [PassType, { label: string; min: number; pct: number }][]).map(
-                    ([k, v]) => {
-                      const active = co.pass === k;
-                      const pctLabel =
-                        k === 'week' ? p.weeklyPct ?? v.pct : k === 'month' ? p.monthlyPct ?? v.pct : 0;
-                      return (
-                        <button
-                          key={k}
-                          type="button"
-                          onClick={() =>
-                            setCo((prev) =>
-                              prev
-                                ? {
-                                    ...prev,
-                                    pass: k,
-                                    checkOut: v.min > 1 ? addDays(prev.checkIn, v.min) : prev.checkOut,
-                                  }
-                                : null
-                            )
-                          }
-                          className={`p-3 rounded-[16px] border-2 text-center cursor-pointer transition-colors ${
-                            active ? 'border-[#D90429] bg-[#FDE8EB]' : 'border-[#E2E8F0] bg-white'
-                          }`}
-                        >
-                          <div className="font-semibold text-sm">{v.label}</div>
-                          <div className="text-xs text-[#475569]">
-                            {pctLabel ? `−${pctLabel}%` : 'per night'}
-                            {v.min > 1 ? ` · ${v.min}+ nights` : ''}
-                          </div>
-                        </button>
-                      );
-                    }
-                  )}
+              <div className="rounded-[16px] border-2 border-[#DBD6CE] bg-[#EFEAE1]/40 p-4 sm:p-5 space-y-3">
+                <div className="text-sm font-bold text-[#000000]">Stay dates</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <label className="flex flex-col gap-1.5">
+                    <span className="text-sm font-bold text-[#000000]">Check-in</span>
+                    <input
+                      type="date"
+                      value={co.checkIn}
+                      min={today}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setCo((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                checkIn: val,
+                                checkOut: prev.checkOut <= val ? addDays(val, 1) : prev.checkOut,
+                              }
+                            : null
+                        );
+                      }}
+                      className="min-h-[48px] px-3.5 rounded-[10px] border-2 border-black/20 bg-white text-[#000000] font-medium tabular-nums focus:outline-none focus:border-[#000000] focus:ring-2 focus:ring-[#369BED]"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1.5">
+                    <span className="text-sm font-bold text-[#000000]">Check-out</span>
+                    <input
+                      type="date"
+                      value={co.checkOut}
+                      min={addDays(co.checkIn, 1)}
+                      onChange={(e) =>
+                        setCo((prev) => (prev ? { ...prev, checkOut: e.target.value } : null))
+                      }
+                      className="min-h-[48px] px-3.5 rounded-[10px] border-2 border-black/20 bg-white text-[#000000] font-medium tabular-nums focus:outline-none focus:border-[#000000] focus:ring-2 focus:ring-[#369BED]"
+                    />
+                  </label>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <label className="flex flex-col gap-1">
-                  <span className="text-xs font-bold uppercase tracking-wider text-[#475569]">Check-in</span>
-                  <input
-                    type="date"
-                    value={co.checkIn}
-                    min={today}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setCo((prev) =>
-                        prev
-                          ? {
-                              ...prev,
-                              checkIn: val,
-                              checkOut: prev.checkOut <= val ? addDays(val, 1) : prev.checkOut,
-                            }
-                          : null
-                      );
-                    }}
-                    className="min-h-[46px] px-3 rounded-[12px] border border-[#E2E8F0] tabular-nums"
-                  />
-                </label>
-                <label className="flex flex-col gap-1">
-                  <span className="text-xs font-bold uppercase tracking-wider text-[#475569]">Check-out</span>
-                  <input
-                    type="date"
-                    value={co.checkOut}
-                    min={addDays(co.checkIn, 1)}
-                    onChange={(e) =>
-                      setCo((prev) => (prev ? { ...prev, checkOut: e.target.value } : null))
-                    }
-                    className="min-h-[46px] px-3 rounded-[12px] border border-[#E2E8F0] tabular-nums"
-                  />
-                </label>
-              </div>
-
-              <div className="space-y-2">
-                <div className="text-xs font-bold uppercase tracking-wider text-[#475569]">Room and rate</div>
+              <div className="space-y-2.5">
+                <div className="text-sm font-bold text-[#000000]">Room and rate</div>
                 {p.rooms.flatMap((r) =>
                   p.ratePlans.map((pl) => {
                     const active = co.roomTypeId === r.id && co.ratePlanId === pl.id;
@@ -465,19 +439,19 @@ export function CheckoutPage() {
                         onClick={() =>
                           setCo((prev) => (prev ? { ...prev, roomTypeId: r.id, ratePlanId: pl.id } : null))
                         }
-                        className={`w-full p-4 rounded-[16px] border-2 flex items-center justify-between text-left cursor-pointer ${
-                          active ? 'border-[#D90429] bg-[#FDE8EB]' : 'border-[#E2E8F0] bg-white'
+                        className={`w-full p-4 rounded-[14px] border-2 flex items-center justify-between gap-3 text-left cursor-pointer transition-colors ${
+                          active ? 'border-[#000000] bg-[#E6F3FD]' : 'border-[#DBD6CE] bg-white hover:border-black/40'
                         }`}
                       >
                         <div>
-                          <div className="font-semibold text-sm">{r.name}</div>
-                          <div className="text-xs text-[#475569]">
+                          <div className="font-bold text-sm text-[#000000]">{r.name}</div>
+                          <div className="text-xs font-medium text-[#374151] mt-0.5">
                             {pl.name} · {pl.meals} · sleeps {r.maxGuests}
                           </div>
                         </div>
                         <span
-                          className={`text-xs font-bold ${
-                            pl.type === 'nonref' ? 'text-[#D90429]' : 'text-[#15803D]'
+                          className={`text-xs font-bold shrink-0 ${
+                            pl.type === 'nonref' ? 'text-[#B91C1C]' : 'text-[#15803D]'
                           }`}
                         >
                           {pl.type === 'nonref' ? `−${pl.discount}% non-refundable` : 'Free cancellation'}
@@ -489,7 +463,7 @@ export function CheckoutPage() {
               </div>
 
               {!qt.ok && (
-                <div className="p-4 rounded-[16px] bg-[#FDE8EB] text-[#D90429] text-sm font-semibold">
+                <div className="p-4 rounded-[14px] border-2 border-[#B91C1C]/30 bg-[#FEF2F2] text-[#B91C1C] text-sm font-bold">
                   {qt.reason === 'unavailable'
                     ? `Sorry — ${fmtDate(qt.unavailableDate)} was just taken. Choose other dates.`
                     : qt.reason === 'too_long'
@@ -505,7 +479,7 @@ export function CheckoutPage() {
                   setCo((prev) => (prev ? { ...prev, step: 1 } : null));
                   window.scrollTo(0, 0);
                 }}
-                className="w-full min-h-[46px] rounded-full bg-[#D90429] hover:bg-[#B00321] disabled:opacity-45 text-white font-semibold cursor-pointer"
+                className="w-full min-h-[48px] rounded-full bg-[#369BED] hover:bg-[#228BE6] disabled:opacity-45 text-[#000000] font-bold text-base cursor-pointer transition-colors"
               >
                 Next: your details
               </button>
@@ -513,7 +487,14 @@ export function CheckoutPage() {
           )}
 
           {co.step === 1 && (
-            <form onSubmit={submitDetails} className="space-y-5">
+            <form onSubmit={submitDetails} className="space-y-6">
+              <div className="space-y-1">
+                <h2 className="font-display text-2xl font-bold text-[#000000]">Enter your details</h2>
+                <p className="text-sm font-medium text-[#374151]">
+                  Fields marked with * are required to send your booking confirmation.
+                </p>
+              </div>
+
               {(() => {
                 const activeUser = S.users.find((u) => u.id === S.me.userId) || S.users[0];
                 const [firstDef, ...restDef] = (activeUser?.name || '').split(' ');
@@ -521,185 +502,228 @@ export function CheckoutPage() {
                 return (
                   <>
                     {S.me.signedIn ? (
-                      <div className="p-4 rounded-[16px] bg-[#FDE8EB] flex items-center gap-2.5 text-sm">
-                        <BadgeCheck className="w-5 h-5 text-[#D90429] shrink-0" />
+                      <div className="p-4 rounded-[14px] border-2 border-[#369BED] bg-[#E6F3FD] flex items-center gap-3 text-sm text-[#000000]">
+                        <BadgeCheck className="w-5 h-5 text-[#000000] shrink-0" />
                         <span>
                           <b>Signed in as {activeUser?.name || S.users[0].name}</b> — member price applied (−{S.config.memberPct}%).
                         </span>
                       </div>
                     ) : (
-                      <div className="p-4 rounded-[16px] border border-[#E2E8F0] flex flex-wrap items-center justify-between gap-3 text-sm">
-                        <span>
-                          Book as a guest right away, or sign in for <b>member prices (−{S.config.memberPct}%)</b>.
+                      <div className="p-4 rounded-[14px] border-2 border-black/15 bg-[#EFEAE1]/60 flex flex-wrap items-center justify-between gap-3 text-sm text-[#000000]">
+                        <span className="font-medium">
+                          Book as a guest right away, or sign in for <b className="font-bold">member prices (−{S.config.memberPct}%)</b>.
                         </span>
                         <a
                           href="#signin"
-                          className="min-h-[36px] px-4 rounded-full bg-[#FDE8EB] text-[#D90429] font-semibold inline-flex items-center"
+                          className="min-h-[38px] px-4 rounded-full bg-[#000000] text-[#EFEAE1] hover:bg-[#222222] font-bold text-sm inline-flex items-center"
                         >
                           Sign in
                         </a>
                       </div>
                     )}
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <label className="flex flex-col gap-1">
-                        <span className="text-xs font-bold uppercase tracking-wider text-[#475569]">First name *</span>
-                        <input
-                          name="first"
-                          required
-                          defaultValue={co.guest.first ?? (S.me.signedIn ? firstDef || 'Amina' : '')}
-                          className="min-h-[46px] px-3 rounded-[12px] border border-[#E2E8F0]"
-                        />
-                      </label>
-                      <label className="flex flex-col gap-1">
-                        <span className="text-xs font-bold uppercase tracking-wider text-[#475569]">Last name *</span>
-                        <input
-                          name="last"
-                          required
-                          defaultValue={co.guest.last ?? (S.me.signedIn ? lastDef || 'Guest' : '')}
-                          className="min-h-[46px] px-3 rounded-[12px] border border-[#E2E8F0]"
-                        />
-                      </label>
-                      <label className="flex flex-col gap-1">
-                        <span className="text-xs font-bold uppercase tracking-wider text-[#475569]">Email *</span>
-                        <input
-                          name="email"
-                          type="email"
-                          required
-                          defaultValue={co.guest.email ?? (S.me.signedIn ? activeUser?.email || 'amina@example.co.tz' : '')}
-                          className="min-h-[46px] px-3 rounded-[12px] border border-[#E2E8F0]"
-                        />
-                        <span className="text-xs text-[#475569]">Confirmation goes here</span>
-                      </label>
-                      <label className="flex flex-col gap-1">
-                        <span className="text-xs font-bold uppercase tracking-wider text-[#475569]">
-                          Phone (mobile money) *
+                    {/* Block 1: Guest Information */}
+                    <div className="rounded-[16px] border-2 border-[#DBD6CE] bg-[#EFEAE1]/35 p-4 sm:p-5 space-y-4">
+                      <div className="flex items-center justify-between border-b border-black/15 pb-2.5">
+                        <h3 className="font-display text-lg font-bold text-[#000000]">1. Guest information</h3>
+                        <span className="text-xs font-bold text-[#000000] bg-white border border-black/15 px-2.5 py-0.5 rounded-full">
+                          Required
                         </span>
-                        <input
-                          name="phone"
-                          type="tel"
-                          required
-                          pattern="\+?255\s?[67]\d{2}\s?\d{3}\s?\d{3}"
-                          placeholder="+255 7XX XXX XXX"
-                          defaultValue={co.guest.phone ?? (S.me.signedIn ? activeUser?.phone || '+255 712 345 678' : '+255 ')}
-                          className="min-h-[46px] px-3 rounded-[12px] border border-[#E2E8F0]"
-                        />
-                        <span className="text-xs text-[#475569]">Format +255 7XX XXX XXX</span>
-                      </label>
-                <label className="flex flex-col gap-1">
-                  <span className="text-xs font-bold uppercase tracking-wider text-[#475569]">Country</span>
-                  <select
-                    name="country"
-                    defaultValue={co.guest.country || 'Tanzania'}
-                    className="min-h-[46px] px-3 rounded-[12px] border border-[#E2E8F0] bg-white"
-                  >
-                    {['Tanzania', 'Kenya', 'Uganda', 'Rwanda', 'United Kingdom', 'United States', 'Other'].map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <div className="flex flex-col gap-1">
-                  <span className="text-xs font-bold uppercase tracking-wider text-[#475569]">
-                    Who is the booking for?
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <label className="flex flex-col gap-1.5">
+                          <span className="text-sm font-bold text-[#000000]">First name *</span>
+                          <input
+                            name="first"
+                            required
+                            placeholder="e.g. Amina"
+                            defaultValue={co.guest.first ?? (S.me.signedIn ? firstDef || 'Amina' : '')}
+                            className="min-h-[48px] px-3.5 rounded-[10px] border-2 border-black/25 bg-white text-base font-medium text-[#000000] placeholder:text-[#5A6472] focus:outline-none focus:border-[#000000] focus:ring-2 focus:ring-[#369BED]"
+                          />
+                        </label>
+                        <label className="flex flex-col gap-1.5">
+                          <span className="text-sm font-bold text-[#000000]">Last name *</span>
+                          <input
+                            name="last"
+                            required
+                            placeholder="e.g. Juma"
+                            defaultValue={co.guest.last ?? (S.me.signedIn ? lastDef || 'Guest' : '')}
+                            className="min-h-[48px] px-3.5 rounded-[10px] border-2 border-black/25 bg-white text-base font-medium text-[#000000] placeholder:text-[#5A6472] focus:outline-none focus:border-[#000000] focus:ring-2 focus:ring-[#369BED]"
+                          />
+                        </label>
+                        <label className="flex flex-col gap-1.5">
+                          <span className="text-sm font-bold text-[#000000]">Email address *</span>
+                          <input
+                            name="email"
+                            type="email"
+                            required
+                            placeholder="you@example.com"
+                            defaultValue={co.guest.email ?? (S.me.signedIn ? activeUser?.email || 'amina@example.co.tz' : '')}
+                            className="min-h-[48px] px-3.5 rounded-[10px] border-2 border-black/25 bg-white text-base font-medium text-[#000000] placeholder:text-[#5A6472] focus:outline-none focus:border-[#000000] focus:ring-2 focus:ring-[#369BED]"
+                          />
+                          <span className="text-xs font-medium text-[#374151]">Confirmation email goes here</span>
+                        </label>
+                        <label className="flex flex-col gap-1.5">
+                          <span className="text-sm font-bold text-[#000000]">
+                            Phone (mobile money) *
+                          </span>
+                          <input
+                            name="phone"
+                            type="tel"
+                            required
+                            pattern="\+?255\s?[67]\d{2}\s?\d{3}\s?\d{3}"
+                            placeholder="+255 7XX XXX XXX"
+                            defaultValue={co.guest.phone ?? (S.me.signedIn ? activeUser?.phone || '+255 712 345 678' : '+255 ')}
+                            className="min-h-[48px] px-3.5 rounded-[10px] border-2 border-black/25 bg-white text-base font-medium text-[#000000] placeholder:text-[#5A6472] focus:outline-none focus:border-[#000000] focus:ring-2 focus:ring-[#369BED]"
+                          />
+                          <span className="text-xs font-medium text-[#374151]">Format +255 7XX XXX XXX</span>
+                        </label>
+                        <label className="flex flex-col gap-1.5 sm:col-span-2">
+                          <span className="text-sm font-bold text-[#000000]">Country / region</span>
+                          <select
+                            name="country"
+                            defaultValue={co.guest.country || 'Tanzania'}
+                            className="min-h-[48px] px-3.5 rounded-[10px] border-2 border-black/25 bg-white text-base font-medium text-[#000000] focus:outline-none focus:border-[#000000] focus:ring-2 focus:ring-[#369BED]"
+                          >
+                            {['Tanzania', 'Kenya', 'Uganda', 'Rwanda', 'United Kingdom', 'United States', 'Other'].map((c) => (
+                              <option key={c} value={c}>
+                                {c}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <div className="flex flex-col gap-1.5 sm:col-span-2">
+                          <span className="text-sm font-bold text-[#000000]">
+                            Who is the booking for?
+                          </span>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            <label className="min-h-[48px] px-3.5 rounded-[10px] border-2 border-black/20 bg-white flex items-center gap-2.5 text-sm font-semibold text-[#000000] cursor-pointer hover:border-black/45 has-[:checked]:border-[#000000] has-[:checked]:bg-[#E6F3FD]">
+                              <input
+                                type="radio"
+                                name="for"
+                                value="me"
+                                defaultChecked={co.guest.for !== 'other'}
+                                className="w-4 h-4 accent-[#369BED]"
+                              />
+                              I&apos;m the main guest
+                            </label>
+                            <label className="min-h-[48px] px-3.5 rounded-[10px] border-2 border-black/20 bg-white flex items-center gap-2.5 text-sm font-semibold text-[#000000] cursor-pointer hover:border-black/45 has-[:checked]:border-[#000000] has-[:checked]:bg-[#E6F3FD]">
+                              <input
+                                type="radio"
+                                name="for"
+                                value="other"
+                                defaultChecked={co.guest.for === 'other'}
+                                className="w-4 h-4 accent-[#369BED]"
+                              />
+                              Booking for someone else
+                            </label>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </>
+                );
+              })()}
+
+              {/* Block 2: Arrival & Room Preferences */}
+              <div className="rounded-[16px] border-2 border-[#DBD6CE] bg-[#EFEAE1]/35 p-4 sm:p-5 space-y-4">
+                <div className="flex items-center justify-between border-b border-black/15 pb-2.5">
+                  <h3 className="font-display text-lg font-bold text-[#000000]">2. Arrival &amp; requests</h3>
+                  <span className="text-xs font-semibold text-[#374151] bg-white border border-black/15 px-2.5 py-0.5 rounded-full">
+                    Optional
                   </span>
-                  <div className="flex items-center gap-4 min-h-[46px] text-sm">
-                    <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                      <input type="radio" name="for" value="me" defaultChecked={co.guest.for !== 'other'} />
-                      I&apos;m the main guest
-                    </label>
-                    <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                      <input type="radio" name="for" value="other" defaultChecked={co.guest.for === 'other'} />
-                      Someone else
-                    </label>
-                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <label className="flex flex-col gap-1.5">
+                    <span className="text-sm font-bold text-[#000000]">Estimated arrival time</span>
+                    <select
+                      name="arrival"
+                      defaultValue={co.guest.arrival || 'I don’t know'}
+                      className="min-h-[48px] px-3.5 rounded-[10px] border-2 border-black/25 bg-white text-base font-medium text-[#000000] focus:outline-none focus:border-[#000000] focus:ring-2 focus:ring-[#369BED]"
+                    >
+                      <option value="I don’t know">I don’t know</option>
+                      {Array.from({ length: 11 }, (_, i) => {
+                        const slot = `${String(12 + i).padStart(2, '0')}:00 – ${String(13 + i).padStart(2, '0')}:00`;
+                        return (
+                          <option key={slot} value={slot}>
+                            {slot}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </label>
+                  <label className="flex flex-col gap-1.5">
+                    <span className="text-sm font-bold text-[#000000]">Bed preference</span>
+                    <select
+                      name="bed"
+                      defaultValue={co.guest.bed || 'No preference'}
+                      className="min-h-[48px] px-3.5 rounded-[10px] border-2 border-black/25 bg-white text-base font-medium text-[#000000] focus:outline-none focus:border-[#000000] focus:ring-2 focus:ring-[#369BED]"
+                    >
+                      {['No preference', 'Large bed', 'Twin beds'].map((b) => (
+                        <option key={b} value={b}>
+                          {b}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+
+                <label className="flex flex-col gap-1.5">
+                  <span className="text-sm font-bold text-[#000000]">
+                    Special requests to the host
+                  </span>
+                  <textarea
+                    name="req"
+                    maxLength={500}
+                    defaultValue={co.guest.req || ''}
+                    placeholder="e.g. late arrival, baby cot, quiet room"
+                    className="min-h-[104px] p-3.5 rounded-[10px] border-2 border-black/25 bg-white text-base font-medium text-[#000000] placeholder:text-[#5A6472] focus:outline-none focus:border-[#000000] focus:ring-2 focus:ring-[#369BED]"
+                  />
+                </label>
+              </div>
+
+              {/* Block 3: Travel Extras */}
+              <div className="rounded-[16px] border-2 border-[#DBD6CE] bg-[#EFEAE1]/35 p-4 sm:p-5 space-y-3">
+                <div className="flex items-center justify-between border-b border-black/15 pb-2.5">
+                  <h3 className="font-display text-lg font-bold text-[#000000]">3. Add to your stay</h3>
+                  <span className="text-xs font-semibold text-[#374151] bg-white border border-black/15 px-2.5 py-0.5 rounded-full">
+                    Optional
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <label className="p-4 rounded-[12px] border-2 border-black/20 bg-white flex items-center gap-3.5 cursor-pointer hover:border-black/45 has-[:checked]:border-[#000000] has-[:checked]:bg-[#E6F3FD] transition-colors">
+                    <input type="checkbox" name="taxi" defaultChecked={co.extras.taxi} className="w-5 h-5 accent-[#369BED] shrink-0" />
+                    <Car className="w-5 h-5 text-[#000000] shrink-0" />
+                    <div className="text-sm">
+                      <div className="font-bold text-[#000000]">Airport taxi</div>
+                      <div className="text-xs font-medium text-[#374151]">Julius Nyerere Int&apos;l → stay · pay driver</div>
+                    </div>
+                  </label>
+                  <label className="p-4 rounded-[12px] border-2 border-black/20 bg-white flex items-center gap-3.5 cursor-pointer hover:border-black/45 has-[:checked]:border-[#000000] has-[:checked]:bg-[#E6F3FD] transition-colors">
+                    <input type="checkbox" name="car" defaultChecked={co.extras.car} className="w-5 h-5 accent-[#369BED] shrink-0" />
+                    <Car className="w-5 h-5 text-[#000000] shrink-0" />
+                    <div className="text-sm">
+                      <div className="font-bold text-[#000000]">Car rental</div>
+                      <div className="text-xs font-medium text-[#374151]">We’ll send local options</div>
+                    </div>
+                  </label>
                 </div>
               </div>
-            </>
-          );
-        })()}
 
-              <h3 className="font-display text-lg font-semibold pt-2">Add requests (optional)</h3>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <label className="flex flex-col gap-1">
-                  <span className="text-xs font-bold uppercase tracking-wider text-[#475569]">Arrival time</span>
-                  <select
-                    name="arrival"
-                    defaultValue={co.guest.arrival || 'I don’t know'}
-                    className="min-h-[46px] px-3 rounded-[12px] border border-[#E2E8F0] bg-white"
-                  >
-                    <option value="I don’t know">I don’t know</option>
-                    {Array.from({ length: 11 }, (_, i) => {
-                      const slot = `${String(12 + i).padStart(2, '0')}:00 – ${String(13 + i).padStart(2, '0')}:00`;
-                      return (
-                        <option key={slot} value={slot}>
-                          {slot}
-                        </option>
-                      );
-                    })}
-                  </select>
-                </label>
-                <label className="flex flex-col gap-1">
-                  <span className="text-xs font-bold uppercase tracking-wider text-[#475569]">Bed preference</span>
-                  <select
-                    name="bed"
-                    defaultValue={co.guest.bed || 'No preference'}
-                    className="min-h-[46px] px-3 rounded-[12px] border border-[#E2E8F0] bg-white"
-                  >
-                    {['No preference', 'Large bed', 'Twin beds'].map((b) => (
-                      <option key={b} value={b}>
-                        {b}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-
-              <label className="flex flex-col gap-1">
-                <span className="text-xs font-bold uppercase tracking-wider text-[#475569]">
-                  Special requests to the host
-                </span>
-                <textarea
-                  name="req"
-                  maxLength={500}
-                  defaultValue={co.guest.req || ''}
-                  placeholder="e.g. late arrival, baby cot, quiet room"
-                  className="min-h-[92px] p-3 rounded-[12px] border border-[#E2E8F0]"
-                />
-              </label>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <label className="p-3.5 rounded-[16px] border border-[#E2E8F0] flex items-center gap-3 cursor-pointer">
-                  <input type="checkbox" name="taxi" defaultChecked={co.extras.taxi} className="w-4 h-4" />
-                  <Car className="w-5 h-5 text-[#475569] shrink-0" />
-                  <div className="text-sm">
-                    <div className="font-semibold">Airport taxi</div>
-                    <div className="text-xs text-[#475569]">Julius Nyerere Int&apos;l → stay · pay driver</div>
-                  </div>
-                </label>
-                <label className="p-3.5 rounded-[16px] border border-[#E2E8F0] flex items-center gap-3 cursor-pointer">
-                  <input type="checkbox" name="car" defaultChecked={co.extras.car} className="w-4 h-4" />
-                  <Car className="w-5 h-5 text-[#475569] shrink-0" />
-                  <div className="text-sm">
-                    <div className="font-semibold">Car rental</div>
-                    <div className="text-xs text-[#475569]">We’ll send local options</div>
-                  </div>
-                </label>
-              </div>
-
-              <div className="flex gap-3">
+              <div className="flex gap-3 pt-1">
                 <button
                   type="button"
                   onClick={() => setCo((prev) => (prev ? { ...prev, step: 0 } : null))}
-                  className="min-h-[46px] px-5 rounded-full border border-[#E2E8F0] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  className="min-h-[48px] px-5 rounded-full border-2 border-[#000000] bg-white text-[#000000] hover:bg-[#EFEAE1] font-bold inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <ChevronLeft className="w-4 h-4" />
                   Back
                 </button>
                 <button
                   type="submit"
-                  className="flex-1 min-h-[46px] rounded-full bg-[#D90429] hover:bg-[#B00321] text-white font-semibold cursor-pointer"
+                  className="flex-1 min-h-[48px] rounded-full bg-[#369BED] hover:bg-[#228BE6] text-[#000000] font-bold text-base cursor-pointer transition-colors"
                 >
                   Next: final details
                 </button>
@@ -709,7 +733,7 @@ export function CheckoutPage() {
 
           {co.step === 2 && (
             <form onSubmit={submitPay} className="space-y-5">
-              <h3 className="font-display text-xl font-semibold">How do you want to pay?</h3>
+              <h3 className="font-display text-2xl font-bold text-[#000000]">How do you want to pay?</h3>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                 {METHODS.map(([k, label, sub]) => (
                   <label key={k} className="cursor-pointer">
@@ -720,40 +744,40 @@ export function CheckoutPage() {
                       defaultChecked={(co.method || 'mpesa') === k}
                       className="sr-only peer"
                     />
-                    <div className="p-3.5 rounded-[16px] border-2 border-[#E2E8F0] peer-checked:border-[#D90429] peer-checked:bg-[#FDE8EB] transition-colors h-full">
-                      <div className="font-semibold text-sm">{label}</div>
-                      <div className="text-xs text-[#475569]">{sub}</div>
+                    <div className="p-3.5 rounded-[14px] border-2 border-[#DBD6CE] bg-white hover:border-black/40 peer-checked:border-[#000000] peer-checked:bg-[#E6F3FD] transition-colors h-full">
+                      <div className="font-bold text-sm text-[#000000]">{label}</div>
+                      <div className="text-xs font-medium text-[#374151]">{sub}</div>
                     </div>
                   </label>
                 ))}
               </div>
 
-              <label className="flex flex-col gap-1">
-                <span className="text-xs font-bold uppercase tracking-wider text-[#475569]">Mobile money number</span>
+              <label className="flex flex-col gap-1.5">
+                <span className="text-sm font-bold text-[#000000]">Mobile money number</span>
                 <input
                   name="mm"
                   type="tel"
                   defaultValue={co.guest.phone || '+255 '}
-                  className="min-h-[46px] px-3 rounded-[12px] border border-[#E2E8F0]"
+                  className="min-h-[48px] px-3.5 rounded-[10px] border-2 border-black/25 bg-white text-base font-medium text-[#000000] focus:outline-none focus:border-[#000000] focus:ring-2 focus:ring-[#369BED]"
                 />
-                <span className="text-xs text-[#475569]">
+                <span className="text-xs font-medium text-[#374151]">
                   We send a payment prompt to this number. You enter your PIN on your phone — never on this site.
                 </span>
               </label>
 
-              <div className="p-4 rounded-[16px] bg-[#F1F5F9] space-y-1">
-                <div className="flex items-center justify-between">
-                  <b>Pay now</b>
-                  <b className="font-display text-xl tabular-nums">{fmtTZS(qt.subtotalTZS)}</b>
+              <div className="p-4 rounded-[14px] border-2 border-[#DBD6CE] bg-[#EFEAE1]/50 space-y-1">
+                <div className="flex items-center justify-between text-[#000000]">
+                  <b className="font-bold">Pay now</b>
+                  <b className="font-display text-xl font-bold tabular-nums">{fmtTZS(qt.subtotalTZS)}</b>
                 </div>
-                <p className="text-xs text-[#475569]">
+                <p className="text-xs font-medium text-[#374151]">
                   Converted 1:1 to nTZS and held in escrow until check-in. The host is paid at check-in; ShortStay keeps
                   a {S.config.commissionPct}% commission from the host, not from you.
                 </p>
               </div>
 
-              <label className="flex items-start gap-2.5 text-sm cursor-pointer">
-                <input type="checkbox" required className="w-4 h-4 mt-0.5" />
+              <label className="flex items-start gap-2.5 text-sm font-medium text-[#000000] cursor-pointer">
+                <input type="checkbox" required className="w-4 h-4 mt-0.5 accent-[#369BED]" />
                 <span>I agree to the booking conditions, house rules and the cancellation policy shown.</span>
               </label>
 
@@ -761,14 +785,14 @@ export function CheckoutPage() {
                 <button
                   type="button"
                   onClick={() => setCo((prev) => (prev ? { ...prev, step: 1 } : null))}
-                  className="min-h-[46px] px-5 rounded-full border border-[#E2E8F0] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  className="min-h-[48px] px-5 rounded-full border-2 border-[#000000] bg-white text-[#000000] hover:bg-[#EFEAE1] font-bold inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <ChevronLeft className="w-4 h-4" />
                   Back
                 </button>
                 <button
                   type="submit"
-                  className="flex-1 min-h-[46px] rounded-full bg-[#D90429] hover:bg-[#B00321] text-white font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+                  className="flex-1 min-h-[48px] rounded-full bg-[#369BED] hover:bg-[#228BE6] text-[#000000] font-bold text-base inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
                 >
                   <Lock className="w-4 h-4" />
                   Complete booking
@@ -778,42 +802,42 @@ export function CheckoutPage() {
           )}
         </section>
 
-        <aside className="bg-white border border-[#E2E8F0] rounded-[24px] p-5 space-y-4 lg:sticky lg:top-24 order-first lg:order-last shadow-xs">
+        <aside className="bg-white border-2 border-[#DBD6CE] rounded-[20px] p-5 space-y-4 lg:sticky lg:top-24 order-first lg:order-last shadow-xs">
           <div className="flex gap-3 items-start">
-            <div className="w-24 aspect-[4/3] rounded-[12px] overflow-hidden shrink-0 bg-[#F1F5F9]">
+            <div className="w-24 aspect-[4/3] rounded-[12px] overflow-hidden shrink-0 bg-[#EFEAE1]">
               <SceneArtwork vibe={p.vibe} palette={p.palette} variant={0} />
             </div>
             <div>
-              <div className="font-display font-semibold text-base text-[#0F172A]">{p.name}</div>
-              <div className="text-xs text-[#475569] tabular-nums">
+              <div className="font-display font-bold text-base text-[#000000]">{p.name}</div>
+              <div className="text-xs font-medium text-[#374151] tabular-nums">
                 {qt.room.name} · {qt.room.unitNo}
               </div>
-              <div className="text-xs text-[#475569]">
+              <div className="text-xs font-medium text-[#374151]">
                 {p.area}, {p.city}
               </div>
             </div>
           </div>
 
           <div className="grid grid-cols-2 gap-2">
-            <div className="p-3 rounded-[14px] border border-[#E2E8F0]">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-[#475569]">Check-in</div>
-              <div className="font-semibold text-sm">{fmtDate(qt.lines[0]?.date || co.checkIn)}</div>
-              <div className="text-xs text-[#475569]">from {p.checkIn[0]}</div>
+            <div className="p-3 rounded-[12px] border border-[#DBD6CE] bg-[#EFEAE1]/35">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-[#374151]">Check-in</div>
+              <div className="font-bold text-sm text-[#000000]">{fmtDate(qt.lines[0]?.date || co.checkIn)}</div>
+              <div className="text-xs font-medium text-[#374151]">from {p.checkIn[0]}</div>
             </div>
-            <div className="p-3 rounded-[14px] border border-[#E2E8F0]">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-[#475569]">Check-out</div>
-              <div className="font-semibold text-sm">{fmtDate(co.checkOut)}</div>
-              <div className="text-xs text-[#475569]">by {p.checkOut[1]}</div>
+            <div className="p-3 rounded-[12px] border border-[#DBD6CE] bg-[#EFEAE1]/35">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-[#374151]">Check-out</div>
+              <div className="font-bold text-sm text-[#000000]">{fmtDate(co.checkOut)}</div>
+              <div className="text-xs font-medium text-[#374151]">by {p.checkOut[1]}</div>
             </div>
           </div>
 
-          <div className="text-sm text-[#0F172A]">
+          <div className="text-sm font-medium text-[#000000]">
             {qt.nights} night{qt.nights > 1 ? 's' : ''} · {qt.adults} adult{qt.adults > 1 ? 's' : ''}
             {qt.children.length ? ` · ${qt.children.length} child` : ''} · {qt.plan.name}
           </div>
 
-          <div className="border-t border-[#E2E8F0] pt-3 space-y-1.5 text-sm">
-            <div className="flex justify-between tabular-nums">
+          <div className="border-t border-[#DBD6CE] pt-3 space-y-1.5 text-sm text-[#000000]">
+            <div className="flex justify-between tabular-nums font-medium">
               <span>
                 {qt.currency === 'TZS' ? fmtTZS(qt.baseNight) : fmtUSD2(qt.baseNight)} × {qt.nights} nights
               </span>
@@ -825,37 +849,37 @@ export function CheckoutPage() {
             </div>
             {qt.steps.map((s) => (
               <div key={s.label} className="flex justify-between items-center">
-                <span>{s.label}</span>
-                <span className="px-2 py-0.5 rounded-full bg-[#FDE8EB] text-[#D90429] text-xs font-bold">
+                <span className="font-medium">{s.label}</span>
+                <span className="px-2 py-0.5 rounded-full bg-[#E6F3FD] text-[#000000] text-xs font-bold">
                   −{s.pct}%
                 </span>
               </div>
             ))}
-            <div className="flex justify-between text-[#475569]">
+            <div className="flex justify-between text-[#374151] font-medium">
               <span>VAT and levies</span>
               <span>Included</span>
             </div>
-            <div className="flex justify-between text-[#475569] tabular-nums">
+            <div className="flex justify-between text-[#374151] font-medium tabular-nums">
               <span>City tax, paid at property</span>
               <span>{fmtUSD2(qt.cityTaxUSD)}</span>
             </div>
           </div>
 
-          <div className="border-t border-[#E2E8F0] pt-3 flex items-end justify-between">
-            <b className="font-display text-lg">Total</b>
+          <div className="border-t border-[#DBD6CE] pt-3 flex items-end justify-between text-[#000000]">
+            <b className="font-display text-lg font-bold">Total</b>
             <div className="text-right">
               <div className="font-display text-2xl font-bold tabular-nums">{fmtTZS(qt.subtotalTZS)}</div>
-              <div className="text-xs text-[#475569] tabular-nums">≈ {fmtUSD2(qt.subtotalUSD)}</div>
+              <div className="text-xs font-medium text-[#374151] tabular-nums">≈ {fmtUSD2(qt.subtotalUSD)}</div>
             </div>
           </div>
 
-          <div className="text-xs text-[#475569]">
+          <div className="text-xs font-medium text-[#374151]">
             Paid in nTZS at 1 nTZS = 1 TZS. You can pay with mobile money or card.
           </div>
 
           <div
             className={`text-xs flex items-start gap-1.5 ${
-              qt.plan.type === 'nonref' ? 'text-[#475569]' : 'text-[#15803D] font-medium'
+              qt.plan.type === 'nonref' ? 'text-[#374151] font-medium' : 'text-[#15803D] font-semibold'
             }`}
           >
             {qt.plan.type === 'nonref' ? <Lock className="w-4 h-4 shrink-0" /> : <Check className="w-4 h-4 shrink-0" />}
@@ -897,17 +921,17 @@ export function PayPage() {
   if (!co || (!hold && !co.fail)) {
     return (
       <div className="max-w-[520px] mx-auto px-4 py-12">
-        <div className="bg-white border border-[#E2E8F0] rounded-[24px] p-10 text-center space-y-4">
-          <Clock className="w-10 h-10 mx-auto text-[#475569]" />
-          <h2 className="font-display text-2xl font-bold">Your hold has ended</h2>
-          <p className="text-sm text-[#475569]">
+        <div className="bg-white border-2 border-[#DBD6CE] rounded-[20px] p-10 text-center space-y-4">
+          <Clock className="w-10 h-10 mx-auto text-[#374151]" />
+          <h2 className="font-display text-2xl font-bold text-[#000000]">Your hold has ended</h2>
+          <p className="text-sm font-medium text-[#374151]">
             The dates were released after {S.config.holdMinutes} minutes so other guests could book them.
           </p>
           <div className="flex justify-center gap-3">
-            <a href="#checkout" className="min-h-[44px] px-5 rounded-full bg-[#D90429] text-white font-semibold inline-flex items-center">
+            <a href="#checkout" className="min-h-[44px] px-5 rounded-full bg-[#369BED] hover:bg-[#228BE6] text-[#000000] font-bold inline-flex items-center">
               Try again
             </a>
-            <a href="#search" className="min-h-[44px] px-5 rounded-full border border-[#E2E8F0] font-semibold inline-flex items-center">
+            <a href="#search" className="min-h-[44px] px-5 rounded-full border-2 border-[#000000] text-[#000000] font-bold inline-flex items-center">
               Back to search
             </a>
           </div>
@@ -1016,18 +1040,18 @@ export function PayPage() {
 
   return (
     <div className="max-w-[500px] mx-auto px-4 py-10">
-      <div className="bg-white border border-[#E2E8F0] rounded-[24px] p-6 text-center space-y-5 shadow-xs">
+      <div className="bg-white border-2 border-[#DBD6CE] rounded-[20px] p-6 text-center space-y-5 shadow-xs">
         {failInfo ? (
           <>
-            <div className="w-16 h-16 rounded-full bg-[#FDE8EB] text-[#D90429] grid place-items-center mx-auto">
+            <div className="w-16 h-16 rounded-full bg-[#FEF2F2] text-[#B91C1C] grid place-items-center mx-auto">
               <X className="w-7 h-7" />
             </div>
-            <h2 className="font-display text-2xl font-bold">{failInfo[0]}</h2>
-            <p className="text-sm text-[#475569]">{failInfo[1]}</p>
+            <h2 className="font-display text-2xl font-bold text-[#000000]">{failInfo[0]}</h2>
+            <p className="text-sm font-medium text-[#374151]">{failInfo[1]}</p>
             {co.fail === 'taken' ? (
               <a
                 href={`#stay-${co.propertyId}`}
-                className="w-full min-h-[46px] rounded-full bg-[#D90429] text-white font-semibold inline-flex items-center justify-center"
+                className="w-full min-h-[46px] rounded-full bg-[#369BED] hover:bg-[#228BE6] text-[#000000] font-bold inline-flex items-center justify-center"
               >
                 Choose new dates
               </a>
@@ -1036,7 +1060,7 @@ export function PayPage() {
                 <button
                   type="button"
                   onClick={retryPayment}
-                  className="w-full min-h-[46px] rounded-full bg-[#D90429] text-white font-semibold cursor-pointer"
+                  className="w-full min-h-[46px] rounded-full bg-[#369BED] hover:bg-[#228BE6] text-[#000000] font-bold cursor-pointer"
                 >
                   Try again
                 </button>
@@ -1046,7 +1070,7 @@ export function PayPage() {
                     setCo((prev) => (prev ? { ...prev, fail: null, step: 2 } : null));
                     go('checkout');
                   }}
-                  className="w-full min-h-[44px] rounded-full border border-[#E2E8F0] font-semibold text-sm cursor-pointer"
+                  className="w-full min-h-[44px] rounded-full border-2 border-[#000000] text-[#000000] font-bold text-sm cursor-pointer"
                 >
                   Change payment method
                 </button>
@@ -1055,18 +1079,18 @@ export function PayPage() {
           </>
         ) : (
           <>
-            <div className="w-16 h-16 rounded-full bg-[#020618] text-white grid place-items-center mx-auto">
+            <div className="w-16 h-16 rounded-full bg-[#000000] text-[#EFEAE1] grid place-items-center mx-auto">
               <Phone className="w-7 h-7" />
             </div>
             <div className="space-y-1">
-              <h2 className="font-display text-2xl font-bold">Check your phone</h2>
-              <p className="text-sm text-[#475569]">
-                We sent a {m[1]} prompt to <b>{co.mm || co.guest.phone}</b>. Enter your PIN to pay{' '}
-                <b className="tabular-nums">{fmtTZS(qt.subtotalTZS)}</b>.
+              <h2 className="font-display text-2xl font-bold text-[#000000]">Check your phone</h2>
+              <p className="text-sm font-medium text-[#374151]">
+                We sent a {m[1]} prompt to <b className="text-[#000000]">{co.mm || co.guest.phone}</b>. Enter your PIN to pay{' '}
+                <b className="tabular-nums text-[#000000]">{fmtTZS(qt.subtotalTZS)}</b>.
               </p>
             </div>
 
-            <div className="p-4 rounded-[16px] border border-[#E2E8F0] text-left space-y-3">
+            <div className="p-4 rounded-[14px] border-2 border-[#DBD6CE] bg-[#EFEAE1]/35 text-left space-y-3">
               {steps.map((label, idx) => (
                 <div key={label} className="flex items-center gap-3 text-sm">
                   <span
@@ -1074,23 +1098,23 @@ export function PayPage() {
                       idx < st
                         ? 'bg-[#15803D] border-[#15803D] text-white'
                         : idx === st
-                          ? 'border-[#D90429] border-t-transparent animate-spin'
-                          : 'border-[#E2E8F0]'
+                          ? 'border-[#369BED] border-t-transparent animate-spin'
+                          : 'border-[#DBD6CE]'
                     }`}
                   >
                     {idx < st && <Check className="w-3.5 h-3.5" />}
                   </span>
-                  <span className={idx > st ? 'text-[#94A3B8]' : 'text-[#0F172A] font-medium'}>{label}</span>
+                  <span className={idx > st ? 'text-[#5A6472]' : 'text-[#000000] font-semibold'}>{label}</span>
                 </div>
               ))}
             </div>
 
             <div>
-              <div className="text-xs font-bold uppercase tracking-wider text-[#475569]">Your dates are held for</div>
-              <div className="font-display text-4xl font-bold tabular-nums text-[#0F172A] mt-1" aria-live="polite">
+              <div className="text-xs font-bold uppercase tracking-wider text-[#374151]">Your dates are held for</div>
+              <div className="font-display text-4xl font-bold tabular-nums text-[#000000] mt-1" aria-live="polite">
                 {mmDisplay}
               </div>
-              <div className="text-xs text-[#475569]">Keep this screen open; it updates on its own.</div>
+              <div className="text-xs font-medium text-[#374151]">Keep this screen open; it updates on its own.</div>
             </div>
 
             {st <= 1 ? (
@@ -1098,7 +1122,7 @@ export function PayPage() {
                 <button
                   type="button"
                   onClick={approvePayment}
-                  className="w-full min-h-[46px] rounded-full bg-[#0F172A] hover:bg-[#020618] text-white font-semibold cursor-pointer"
+                  className="w-full min-h-[48px] rounded-full bg-[#369BED] hover:bg-[#228BE6] text-[#000000] font-bold cursor-pointer"
                 >
                   I&apos;ve approved it
                 </button>
@@ -1113,16 +1137,16 @@ export function PayPage() {
                     setCo((prev) => (prev ? { ...prev, fail: null, step: 2 } : null));
                     go('checkout');
                   }}
-                  className="w-full min-h-[44px] rounded-full border border-[#E2E8F0] font-semibold text-sm cursor-pointer"
+                  className="w-full min-h-[44px] rounded-full border-2 border-[#000000] text-[#000000] font-bold text-sm cursor-pointer"
                 >
                   Resend prompt or change method
                 </button>
               </div>
             ) : (
-              <p className="text-sm text-[#475569]">Almost done…</p>
+              <p className="text-sm font-medium text-[#374151]">Almost done…</p>
             )}
 
-            <details className="text-xs text-[#475569] text-left pt-2 border-t border-[#F1F5F9]">
+            <details className="text-xs text-[#374151] text-left pt-2 border-t border-[#DBD6CE]">
               <summary className="cursor-pointer font-semibold">Simulate a payment failure</summary>
               <div className="flex flex-wrap gap-2 mt-2">
                 {(['declined', 'timeout', 'taken'] as const).map((reason) => (
@@ -1137,7 +1161,7 @@ export function PayPage() {
                       }
                       setCo((prev) => (prev ? { ...prev, fail: reason } : null));
                     }}
-                    className="px-3 py-1.5 rounded-full border border-[#E2E8F0] hover:bg-[#F1F5F9] font-semibold cursor-pointer"
+                    className="px-3 py-1.5 rounded-full border border-[#DBD6CE] hover:bg-[#EFEAE1] font-semibold cursor-pointer"
                   >
                     {reason === 'declined' ? 'Prompt declined' : reason === 'timeout' ? 'Timed out' : 'Dates taken'}
                   </button>
@@ -1158,9 +1182,9 @@ export function BookedPage({ bookingRef }: { bookingRef: string }) {
   if (!booking) {
     return (
       <div className="max-w-[560px] mx-auto px-4 py-12">
-        <div className="bg-white border border-[#E2E8F0] rounded-[24px] p-10 text-center space-y-3">
-          <h2 className="font-display text-2xl font-bold">Booking not found</h2>
-          <a href="#trips" className="inline-block px-6 py-2.5 rounded-full bg-[#D90429] text-white font-semibold">
+        <div className="bg-white border-2 border-[#DBD6CE] rounded-[20px] p-10 text-center space-y-3">
+          <h2 className="font-display text-2xl font-bold text-[#000000]">Booking not found</h2>
+          <a href="#trips" className="inline-block px-6 py-2.5 rounded-full bg-[#369BED] hover:bg-[#228BE6] text-[#000000] font-bold">
             My trips
           </a>
         </div>
