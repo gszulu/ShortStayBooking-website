@@ -14,6 +14,8 @@ export interface PlatformConfig {
   holdMinutes: number;
 }
 
+export type ListingApprovalStatus = 'pending' | 'approved' | 'rejected' | 'changes_requested' | 'suspended';
+
 export interface UserRecord {
   id: string;
   name: string;
@@ -25,6 +27,10 @@ export interface UserRecord {
   type?: 'individual' | 'business';
   brela?: string;
   tin?: string;
+  suspended?: boolean;
+  suspendedReason?: string;
+  suspendedAtMs?: number;
+  hostActivated?: boolean;
 }
 
 export interface ChildBand {
@@ -120,6 +126,10 @@ export interface Property {
   bedrooms?: number;
   bathrooms?: number;
   imageUrls?: string[];
+  approvalStatus?: ListingApprovalStatus;
+  reviewReason?: string;
+  reviewedAtMs?: number;
+  reviewedBy?: string;
   rooms: RoomType[];
 }
 
@@ -164,7 +174,7 @@ export interface Booking {
   payment: {
     method: string;
     amountTZS: number;
-    escrow: 'held' | 'released' | 'refunded' | 'part-released';
+    escrow: 'unpaid' | 'held' | 'released' | 'refunded' | 'part-released';
   };
   totalTZS: number;
   commissionTZS: number;
@@ -178,6 +188,9 @@ export interface Booking {
   requests?: string;
   cancelFeeTZS?: number;
   refundTZS?: number;
+  refundedTZS?: number;
+  paymentRef?: string;
+  paymentDate?: string;
   claimSettledTZS?: number;
 }
 
@@ -229,15 +242,137 @@ export interface PlatformNotice {
   text: string;
 }
 
+export type ApplicationStatus =
+  | 'pending'
+  | 'approved'
+  | 'denied'
+  | 'rejected'
+  | 'changes_requested'
+  | 'suspended'
+  | 'reinstated';
+
+export interface ApplicationDocument {
+  label: string;
+  url?: string;
+  reference?: string;
+}
+
 export interface Application {
   id: string;
   kind: 'listing' | 'kyc' | 'claim' | 'rename' | 'review';
-  status: 'pending' | 'approved' | 'denied';
+  status: ApplicationStatus;
   submitted: string;
   hostName: string;
   hostType: string;
+  applicantUid?: string;
+  hostEmail?: string;
+  hostPhone?: string;
+  reviewReason?: string;
+  reviewedAtMs?: number;
+  reviewedBy?: string;
+  photoUrls?: string[];
+  documents?: ApplicationDocument[];
   data: Record<string, any>;
   photosData?: { vibe: Vibe; pal: number }[];
+}
+
+export type ComplaintStatus = 'open' | 'in_progress' | 'resolved' | 'closed';
+export type ComplaintPriority = 'low' | 'medium' | 'high' | 'urgent';
+
+export interface Complaint {
+  id: string;
+  bookingRef: string;
+  propertyId: string;
+  propertyName: string;
+  guestUid: string;
+  hostUid: string;
+  reporterUid: string;
+  reporterRole: 'guest' | 'host';
+  reporterName: string;
+  subject: string;
+  description: string;
+  status: ComplaintStatus;
+  priority: ComplaintPriority;
+  createdAtMs: number;
+  updatedAtMs: number;
+  createdAtDate: string;
+}
+
+export interface ComplaintMessage {
+  id: string;
+  complaintId: string;
+  senderUid: string;
+  senderRole: 'guest' | 'host' | 'admin';
+  senderName: string;
+  body: string;
+  createdAtMs: number;
+}
+
+export interface ComplaintInternalNote {
+  id: string;
+  complaintId: string;
+  authorUid: string;
+  authorEmail: string;
+  body: string;
+  createdAtMs: number;
+}
+
+export type RefundStatus = 'requested' | 'approved_full' | 'approved_partial' | 'rejected' | 'refunded';
+
+export interface RefundRequest {
+  id: string;
+  bookingRef: string;
+  propertyId: string;
+  propertyName: string;
+  guestUid: string;
+  guestName: string;
+  hostUid: string;
+  paidTZS: number;
+  earlierRefundedTZS: number;
+  requestedTZS: number;
+  approvedTZS: number;
+  status: RefundStatus;
+  reason: string;
+  adminReason?: string;
+  paymentRef?: string;
+  paymentDate?: string;
+  decidedBy?: string;
+  decidedAtMs?: number;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export type HostPayoutStatus = 'pending' | 'on_hold' | 'approved' | 'paid';
+
+export interface HostPayoutRecord {
+  id: string;
+  bookingRef: string;
+  propertyId: string;
+  propertyName: string;
+  hostUid: string;
+  grossTZS: number;
+  commissionPct: number;
+  commissionTZS: number;
+  refundedTZS: number;
+  netDueTZS: number;
+  status: HostPayoutStatus;
+  holdReason?: string;
+  paymentRef?: string;
+  paymentDate?: string;
+  updatedBy?: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  actorUid: string;
+  actorEmail: string;
+  action: string;
+  targetType: 'listing' | 'application' | 'complaint' | 'refund' | 'payout' | 'user' | 'booking' | 'system';
+  targetId: string;
+  reason: string;
+  createdAtMs: number;
 }
 
 export interface AuditEntry {

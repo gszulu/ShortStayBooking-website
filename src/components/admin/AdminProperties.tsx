@@ -13,8 +13,24 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { addDays, audit, issuePropertyNumber, normName, unitNumber } from '../../lib/engine';
-import { isSafeImageUrl, savePropertyToFirestore, updateApplicationStatus } from '../../lib/firestoreSync';
-import type { Application, Property, PropertyStatus, PropertyType, Vibe } from '../../types/shortstay';
+import {
+  appendAuditLog,
+  isSafeImageUrl,
+  publishMasakiComfortApartmentAdmin,
+  savePropertyToFirestore,
+  updateApplicationStatus,
+  updatePropertyApprovalAdmin,
+} from '../../lib/firestoreSync';
+import { buildMasakiComfortApartments } from '../../lib/seed';
+import type {
+  Application,
+  ApplicationStatus,
+  ListingApprovalStatus,
+  Property,
+  PropertyStatus,
+  PropertyType,
+  Vibe,
+} from '../../types/shortstay';
 import { ModalSheet, SceneArtwork, fmtDate, fmtUSD2 } from '../ui';
 
 const AMENITY_OPTIONS = [
@@ -93,6 +109,8 @@ function PropertyThumbnail({ prop }: { prop: Property }) {
 
 export function AdminProperties() {
   const { S, today, updateState, toast, firebaseUser } = useApp();
+  const [mainTab, setMainTab] = useState<'review' | 'listings'>('review');
+  const [appFilter, setAppFilter] = useState<'all' | ApplicationStatus>('all');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [filterQuery, setFilterQuery] = useState('');
   const [formOpen, setFormOpen] = useState(false);
@@ -100,9 +118,63 @@ export function AdminProperties() {
   const [newImageUrl, setNewImageUrl] = useState('');
   const [saving, setSaving] = useState(false);
   const [previewApp, setPreviewApp] = useState<Application | null>(null);
+  const [decisionModal, setDecisionModal] = useState<{
+    kind: 'application' | 'property';
+    id: string;
+    label: string;
+    action: 'approved' | 'rejected' | 'changes_requested' | 'suspended' | 'reinstated';
+    app?: Application;
+    prop?: Property;
+  } | null>(null);
+  const [decisionReason, setDecisionReason] = useState('');
+  const [decisionBusy, setDecisionBusy] = useState(false);
+  const [publishingSeed, setPublishingSeed] = useState(false);
+
+  const handlePublishMasaki = async () => {
+    if (!firebaseUser) return;
+    setPublishingSeed(true);
+    try {
+      const res = await publishMasakiComfortApartmentAdmin(firebaseUser.uid);
+      if (res === 'created') {
+        updateState((d) => {
+          const exists = d.properties.some((p) => p.id === 'masaki-comfort-apartments');
+          if (!exists) {
+            d.properties.unshift(buildMasakiComfortApartments(firebaseUser.uid));
+          } else {
+            const target = d.properties.find((p) => p.id === 'masaki-comfort-apartments');
+            if (target) target.hostId = firebaseUser.uid;
+          }
+          audit(d, actor, 'Published Masaki Comfort Apartments', 'masaki-comfort-apartments');
+        });
+        await appendAuditLog({
+          actorUid: firebaseUser.uid,
+          actorEmail: firebaseUser.email || '',
+          action: 'Publish Masaki Comfort Apartments',
+          targetType: 'listing',
+          targetId: 'masaki-comfort-apartments',
+          reason: 'Explicit Super Admin publish of primary listing (no rating or reviews).',
+        });
+        toast('Masaki Comfort Apartments published to Firestore.');
+      } else {
+        toast('Masaki Comfort Apartments already exists in Firestore (not overwritten).');
+      }
+    } finally {
+      setPublishingSeed(false);
+    }
+  };
 
   const actor = `admin:${firebaseUser?.email || 'staff'}`;
-  const pendingApps = S.applications.filter((a) => a.status === 'pending');
+  const pendingApps = S.applications.filter(
+    (a) => a.status === 'pending' || a.status === 'changes_requested'
+  );
+  const filteredApps = S.applications.filter((a) => {
+    const normalizedStatus = a.status === 'denied' ? 'rejected' : a.status;
+    if (appFilter !== 'all' && normalizedStatus !== appFilter) return false;
+    if (!filterQuery.trim()) return true;
+    return normName(`${a.id} ${a.hostName} ${a.hostEmail || ''} ${String(a.data?.name || '')} ${String(a.data?.city || '')}`).includes(
+      normName(filterQuery)
+    );
+  });
 
   const filteredProps = S.properties.filter((p) => {
     if (!filterQuery.trim()) return true;
@@ -147,7 +219,7 @@ export function AdminProperties() {
       if (target) target.status = nextStatus;
       audit(d, actor, `Set property ${nextStatus}`, p.name);
     });
-    await savePropertyToFirestore(updatedProp, p.hostId || firebaseUser?.uid || 'h-vsg');
+    await savePropertyToFirestore(updatedProp, p.hostId || firebaseUser?.uid || '');
     toast(`${p.name} is now ${nextStatus === 'open' ? 'Active' : 'Inactive'}`);
   };
 
@@ -249,9 +321,9 @@ export function AdminProperties() {
               { from: 0, to: 2, type: 'free' },
               { from: 3, to: 17, type: 'free' },
             ],
-            instant: true,
+            instant: false,
             languages: ['Swahili', 'English'],
-            hostId: firebaseUser?.uid || 'h-vsg',
+            hostId: firebaseUser?.uid || '',
             checkIn: ['14:00', '20:00'],
             checkOut: ['08:00', '11:00'],
             smoking: false,
@@ -263,7 +335,7 @@ export function AdminProperties() {
                 name: 'Flexible – 5 days',
                 type: 'standard',
                 freeCancelDays: 5,
-                payNow: true,
+                payNow: false,
                 meals: 'Room only',
               },
               {
@@ -271,7 +343,7 @@ export function AdminProperties() {
                 name: 'Non-refundable',
                 type: 'nonref',
                 discount: 10,
-                payNow: true,
+                payNow: false,
                 meals: 'Room only',
               },
             ],
@@ -286,6 +358,7 @@ export function AdminProperties() {
             hostOnSite: false,
             keyCollection: 'Details sent after booking.',
             launchDeal: { on: false },
+            approvalStatus: 'approved',
             cleaningFeeUSD: form.cleaningFeeUSD,
             bedrooms: form.bedrooms,
             bathrooms: form.bathrooms,
@@ -325,12 +398,13 @@ export function AdminProperties() {
     }
   };
 
-  const approveApp = async (a: Application) => {
+  const approveApp = async (a: Application, note?: string) => {
     let createdProp: Property | null = null;
     updateState((draft) => {
       const target = draft.applications.find((x) => x.id === a.id);
       if (!target) return;
       target.status = 'approved';
+      if (note) target.reviewReason = note;
 
       if (target.kind === 'listing') {
         const d = target.data;
@@ -359,6 +433,9 @@ export function AdminProperties() {
           vibe,
           palette: draft.properties.length % 9,
           status: 'open',
+          approvalStatus: 'approved',
+          reviewReason: note || 'Approved by Super Admin',
+          reviewedBy: firebaseUser?.email || '',
           currency: 'USD',
           groupPricing: true,
           singlePct: 10,
@@ -370,17 +447,17 @@ export function AdminProperties() {
             { from: 0, to: 2, type: 'free' },
             { from: 3, to: 17, type: 'free' },
           ],
-          instant: true,
+          instant: false,
           languages: ['Swahili', 'English'],
-          hostId: d.applicantUid || firebaseUser?.uid || 'h-vsg',
+          hostId: target.applicantUid || d.applicantUid || firebaseUser?.uid || '',
           checkIn: ['14:00', '20:00'],
           checkOut: ['08:00', '11:00'],
           smoking: false,
           pets: false,
           parties: false,
           ratePlans: [
-            { id: 'flex', name: 'Flexible – 5 days', type: 'standard', freeCancelDays: 5, payNow: true, meals: 'Room only' },
-            { id: 'nr', name: 'Non-refundable', type: 'nonref', discount: 10, payNow: true, meals: 'Room only' },
+            { id: 'flex', name: 'Flexible – 5 days', type: 'standard', freeCancelDays: 5, payNow: false, meals: 'Room only' },
+            { id: 'nr', name: 'Non-refundable', type: 'nonref', discount: 10, payNow: false, meals: 'Room only' },
           ],
           highlights: ['New on ShortStay'],
           facilities: { General: d.amen || ['Free WiFi'] },
@@ -394,6 +471,7 @@ export function AdminProperties() {
           launchDeal: { on: true, pct: 20, left: 3, until: addDays(today, 90) },
           bedrooms: Number(d.bedrooms) || 1,
           bathrooms: Number(d.bathrooms) || 1,
+          imageUrls: target.photoUrls && target.photoUrls.length ? target.photoUrls : [],
           rooms: [
             {
               id: `${id}-u1`,
@@ -418,11 +496,102 @@ export function AdminProperties() {
       }
       audit(draft, actor, `Approved partner ${target.kind}`, a.data?.name || a.hostName);
     });
-    await updateApplicationStatus(a.id, 'approved');
+    await updateApplicationStatus(a.id, 'approved', note || 'Approved by Super Admin', firebaseUser?.email || '');
     if (createdProp) {
       await savePropertyToFirestore(createdProp, (createdProp as Property).hostId);
     }
-    toast('Application approved');
+    if (firebaseUser) {
+      await appendAuditLog({
+        actorUid: firebaseUser.uid,
+        actorEmail: firebaseUser.email || '',
+        action: `Approved application (${a.kind})`,
+        targetType: 'application',
+        targetId: a.id,
+        reason: note || `Approved listing ${String(a.data?.name || a.hostName)}`,
+      });
+    }
+    toast('Application approved and published');
+  };
+
+  const handleConfirmDecision = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!decisionModal || !firebaseUser) return;
+    const requiresReason =
+      decisionModal.action === 'rejected' ||
+      decisionModal.action === 'changes_requested' ||
+      decisionModal.action === 'suspended';
+    if (requiresReason && !decisionReason.trim()) {
+      toast('A reason is required for this action.');
+      return;
+    }
+    setDecisionBusy(true);
+    try {
+      const reasonText =
+        decisionReason.trim() || `Action: ${decisionModal.action.replace('_', ' ')}`;
+      if (decisionModal.kind === 'application' && decisionModal.app) {
+        if (decisionModal.action === 'approved') {
+          await approveApp(decisionModal.app, reasonText);
+        } else {
+          updateState((d) => {
+            const t = d.applications.find((x) => x.id === decisionModal.id);
+            if (t) {
+              t.status = decisionModal.action;
+              t.reviewReason = reasonText;
+            }
+            audit(d, actor, `Application ${decisionModal.action}`, decisionModal.label);
+          });
+          await updateApplicationStatus(
+            decisionModal.id,
+            decisionModal.action,
+            reasonText,
+            firebaseUser.email || ''
+          );
+          await appendAuditLog({
+            actorUid: firebaseUser.uid,
+            actorEmail: firebaseUser.email || '',
+            action: `Application ${decisionModal.action.replace('_', ' ')}`,
+            targetType: 'application',
+            targetId: decisionModal.id,
+            reason: `${decisionModal.label} · ${reasonText}`,
+          });
+          toast(`Application marked ${decisionModal.action.replace('_', ' ')}`);
+        }
+      } else if (decisionModal.kind === 'property' && decisionModal.prop) {
+        const nextApproval: ListingApprovalStatus =
+          decisionModal.action === 'reinstated' ? 'approved' : decisionModal.action;
+        const nextPropStatus: PropertyStatus = nextApproval === 'approved' ? 'open' : 'closed';
+        updateState((d) => {
+          const target = d.properties.find((x) => x.id === decisionModal.id);
+          if (target) {
+            target.approvalStatus = nextApproval;
+            target.status = nextPropStatus;
+            target.reviewReason = reasonText;
+          }
+          audit(d, actor, `Listing ${nextApproval}`, decisionModal.label);
+        });
+        await updatePropertyApprovalAdmin(
+          decisionModal.id,
+          nextApproval,
+          reasonText,
+          firebaseUser.email || ''
+        );
+        await appendAuditLog({
+          actorUid: firebaseUser.uid,
+          actorEmail: firebaseUser.email || '',
+          action: `Listing ${decisionModal.action.replace('_', ' ')}`,
+          targetType: 'listing',
+          targetId: decisionModal.id,
+          reason: `${decisionModal.label} · ${reasonText}`,
+        });
+        toast(`Listing ${decisionModal.action.replace('_', ' ')}`);
+      }
+      setDecisionModal(null);
+      setDecisionReason('');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Decision failed');
+    } finally {
+      setDecisionBusy(false);
+    }
   };
 
   return (
@@ -430,10 +599,10 @@ export function AdminProperties() {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#0F172A]">
-            Properties &amp; listings
+            Listing review &amp; properties
           </h1>
           <p className="text-sm text-[#475569] mt-0.5">
-            Add, edit, or toggle active availability across all ShortStay listings.
+            Review new host applications before they appear in guest search, or manage live properties.
           </p>
         </div>
 
@@ -442,31 +611,42 @@ export function AdminProperties() {
             type="search"
             value={filterQuery}
             onChange={(e) => setFilterQuery(e.target.value)}
-            placeholder="Filter by title, city, or ID…"
+            placeholder="Filter by title, host, city, or ID…"
             className="min-h-[38px] px-3 rounded-[8px] border border-[#CBD5E1] bg-white text-sm w-56"
           />
-          <div className="inline-flex rounded-[8px] border border-[#CBD5E1] bg-white p-0.5">
-            <button
-              type="button"
-              onClick={() => setViewMode('grid')}
-              aria-label="Grid view"
-              className={`p-1.5 rounded-[6px] cursor-pointer ${
-                viewMode === 'grid' ? 'bg-[#003B95] text-white' : 'text-[#475569]'
-              }`}
-            >
-              <LayoutGrid className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('list')}
-              aria-label="List view"
-              className={`p-1.5 rounded-[6px] cursor-pointer ${
-                viewMode === 'list' ? 'bg-[#003B95] text-white' : 'text-[#475569]'
-              }`}
-            >
-              <List className="w-4 h-4" />
-            </button>
-          </div>
+          {mainTab === 'listings' && (
+            <div className="inline-flex rounded-[8px] border border-[#CBD5E1] bg-white p-0.5">
+              <button
+                type="button"
+                onClick={() => setViewMode('grid')}
+                aria-label="Grid view"
+                className={`p-1.5 rounded-[6px] cursor-pointer ${
+                  viewMode === 'grid' ? 'bg-[#003B95] text-white' : 'text-[#475569]'
+                }`}
+              >
+                <LayoutGrid className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('list')}
+                aria-label="List view"
+                className={`p-1.5 rounded-[6px] cursor-pointer ${
+                  viewMode === 'list' ? 'bg-[#003B95] text-white' : 'text-[#475569]'
+                }`}
+              >
+                <List className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+          <button
+            type="button"
+            disabled={publishingSeed}
+            onClick={() => void handlePublishMasaki()}
+            className="min-h-[38px] px-3.5 rounded-[8px] border border-[#003B95] bg-white hover:bg-[#EFF6FF] text-[#003B95] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+          >
+            <Building2 className="w-4 h-4" />
+            {publishingSeed ? 'Publishing…' : 'Publish Masaki Comfort'}
+          </button>
           <button
             type="button"
             onClick={openAddModal}
@@ -478,7 +658,222 @@ export function AdminProperties() {
         </div>
       </div>
 
-      {/* Properties Grid or List */}
+      {/* Main Switcher Tabs */}
+      <div className="flex flex-wrap gap-2 border-b border-[#E2E8F0] pb-3">
+        <button
+          type="button"
+          onClick={() => setMainTab('review')}
+          className={`min-h-[38px] px-4 rounded-[8px] text-xs font-bold cursor-pointer inline-flex items-center gap-2 ${
+            mainTab === 'review' ? 'bg-[#0B1F3A] text-white' : 'bg-white border border-[#CBD5E1] text-[#0F172A]'
+          }`}
+        >
+          <span>Review Queue</span>
+          <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-white/20 tabular-nums">
+            {pendingApps.length}
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setMainTab('listings')}
+          className={`min-h-[38px] px-4 rounded-[8px] text-xs font-bold cursor-pointer inline-flex items-center gap-2 ${
+            mainTab === 'listings' ? 'bg-[#0B1F3A] text-white' : 'bg-white border border-[#CBD5E1] text-[#0F172A]'
+          }`}
+        >
+          <span>All Listings</span>
+          <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-white/20 tabular-nums">
+            {S.properties.length}
+          </span>
+        </button>
+      </div>
+
+      {mainTab === 'review' ? (
+        <div className="space-y-4">
+          <div className="flex flex-wrap gap-1.5">
+            {(
+              [
+                ['all', 'All'],
+                ['pending', 'Pending'],
+                ['changes_requested', 'Changes requested'],
+                ['rejected', 'Rejected'],
+                ['suspended', 'Suspended'],
+                ['approved', 'Approved'],
+              ] as const
+            ).map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setAppFilter(k)}
+                className={`min-h-[32px] px-3 rounded-[6px] text-xs font-semibold cursor-pointer ${
+                  appFilter === k
+                    ? 'bg-[#003B95] text-white'
+                    : 'bg-white border border-[#CBD5E1] text-[#475569]'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {filteredApps.length === 0 ? (
+            <div className="bg-white border border-[#E2E8F0] rounded-[12px] p-10 text-center space-y-2">
+              <Building2 className="w-7 h-7 text-[#94A3B8] mx-auto" />
+              <div className="font-semibold text-sm text-[#0F172A]">No applications in this queue</div>
+              <p className="text-xs text-[#475569]">
+                New host submissions stay hidden from guest search until approved here.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {filteredApps.map((a) => {
+                const st = a.status === 'denied' ? 'rejected' : a.status;
+                return (
+                  <div
+                    key={a.id}
+                    className="bg-white border border-[#E2E8F0] rounded-[12px] p-5 shadow-xs space-y-3"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-bold text-[#003B95] tabular-nums">{a.id}</span>
+                          <span className="px-2 py-0.5 rounded bg-[#F1F5F9] text-[10px] font-bold uppercase text-[#0F172A]">
+                            {a.kind}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                              st === 'approved' || st === 'reinstated'
+                                ? 'bg-[#DCFCE7] text-[#15803D]'
+                                : st === 'rejected' || st === 'suspended'
+                                  ? 'bg-[#FCECEF] text-[#C41E3A]'
+                                  : 'bg-[#FEF3C7] text-[#92400E]'
+                            }`}
+                          >
+                            {st.replace('_', ' ')}
+                          </span>
+                        </div>
+                        <h3 className="font-display text-lg font-bold text-[#0F172A]">
+                          {String(a.data?.name || a.hostName)}
+                        </h3>
+                        <p className="text-xs text-[#475569]">
+                          Host: <b>{a.hostName}</b> ({a.hostType})
+                          {a.hostEmail ? ` · ${a.hostEmail}` : ''}
+                          {a.hostPhone ? ` · ${a.hostPhone}` : ''} · {String(a.data?.city || 'Tanzania')} · Submitted {fmtDate(a.submitted)}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setPreviewApp(a)}
+                          className="min-h-[32px] px-3 rounded-[6px] border border-[#CBD5E1] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          Full details
+                        </button>
+                        {(st === 'pending' || st === 'changes_requested') && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDecisionModal({
+                                  kind: 'application',
+                                  id: a.id,
+                                  label: String(a.data?.name || a.hostName),
+                                  action: 'approved',
+                                  app: a,
+                                })
+                              }
+                              className="min-h-[32px] px-3 rounded-[6px] bg-[#15803D] text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                              Approve
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDecisionReason('');
+                                setDecisionModal({
+                                  kind: 'application',
+                                  id: a.id,
+                                  label: String(a.data?.name || a.hostName),
+                                  action: 'changes_requested',
+                                  app: a,
+                                });
+                              }}
+                              className="min-h-[32px] px-3 rounded-[6px] border border-[#D97706] text-[#92400E] text-xs font-semibold cursor-pointer"
+                            >
+                              Request changes
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDecisionReason('');
+                                setDecisionModal({
+                                  kind: 'application',
+                                  id: a.id,
+                                  label: String(a.data?.name || a.hostName),
+                                  action: 'rejected',
+                                  app: a,
+                                });
+                              }}
+                              className="min-h-[32px] px-3 rounded-[6px] border border-[#C41E3A] text-[#C41E3A] text-xs font-semibold cursor-pointer"
+                            >
+                              Reject
+                            </button>
+                          </>
+                        )}
+                        {(st === 'approved' || st === 'reinstated') && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDecisionReason('');
+                              setDecisionModal({
+                                kind: 'application',
+                                id: a.id,
+                                label: String(a.data?.name || a.hostName),
+                                action: 'suspended',
+                                app: a,
+                              });
+                            }}
+                            className="min-h-[32px] px-3 rounded-[6px] border border-[#C41E3A] text-[#C41E3A] text-xs font-semibold cursor-pointer"
+                          >
+                            Suspend
+                          </button>
+                        )}
+                        {(st === 'suspended' || st === 'rejected') && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDecisionReason('');
+                              setDecisionModal({
+                                kind: 'application',
+                                id: a.id,
+                                label: String(a.data?.name || a.hostName),
+                                action: 'reinstated',
+                                app: a,
+                              });
+                            }}
+                            className="min-h-[32px] px-3 rounded-[6px] bg-[#003B95] text-white text-xs font-semibold cursor-pointer"
+                          >
+                            Reinstate
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {a.reviewReason && (
+                      <div className="text-xs p-2.5 rounded-[8px] bg-[#F8FAFC] border border-[#E2E8F0] text-[#475569]">
+                        <b>Review reason:</b> {a.reviewReason}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ) : (
+        <>
+          {/* Properties Grid or List */}
       {viewMode === 'grid' ? (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
           {filteredProps.map((p) => {
@@ -532,7 +927,7 @@ export function AdminProperties() {
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#F1F5F9]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#F1F5F9]">
                     <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#0F172A] cursor-pointer">
                       <input
                         type="checkbox"
@@ -542,14 +937,51 @@ export function AdminProperties() {
                       />
                       <span>{isOpen ? 'Active listing' : 'Inactive'}</span>
                     </label>
-                    <button
-                      type="button"
-                      onClick={() => openEditModal(p)}
-                      className="min-h-[32px] px-3 rounded-[6px] border border-[#CBD5E1] hover:bg-[#F8FAFC] text-xs font-semibold text-[#0F172A] inline-flex items-center gap-1 cursor-pointer"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                      Edit
-                    </button>
+                    <div className="flex items-center gap-1.5">
+                      {p.approvalStatus === 'suspended' ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDecisionReason('');
+                            setDecisionModal({
+                              kind: 'property',
+                              id: p.id,
+                              label: p.name,
+                              action: 'reinstated',
+                              prop: p,
+                            });
+                          }}
+                          className="min-h-[32px] px-2.5 rounded-[6px] bg-[#15803D] text-white text-xs font-semibold cursor-pointer"
+                        >
+                          Reinstate
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDecisionReason('');
+                            setDecisionModal({
+                              kind: 'property',
+                              id: p.id,
+                              label: p.name,
+                              action: 'suspended',
+                              prop: p,
+                            });
+                          }}
+                          className="min-h-[32px] px-2.5 rounded-[6px] border border-[#C41E3A] text-[#C41E3A] text-xs font-semibold cursor-pointer"
+                        >
+                          Suspend
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(p)}
+                        className="min-h-[32px] px-3 rounded-[6px] border border-[#CBD5E1] hover:bg-[#F8FAFC] text-xs font-semibold text-[#0F172A] inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                        Edit
+                      </button>
+                    </div>
                   </div>
                 </div>
               </article>
@@ -617,66 +1049,7 @@ export function AdminProperties() {
         </div>
       )}
 
-      {/* Partner Applications Moderation */}
-      {pendingApps.length > 0 && (
-        <div className="bg-white border border-[#E2E8F0] rounded-[12px] p-5 shadow-xs space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="font-display text-lg font-semibold text-[#0F172A] flex items-center gap-2">
-              <Building2 className="w-4 h-4 text-[#003B95]" />
-              Pending partner listing &amp; verification submissions
-            </h2>
-            <span className="text-xs font-semibold text-[#B45309]">{pendingApps.length} pending</span>
-          </div>
-          <div className="divide-y divide-[#F1F5F9]">
-            {pendingApps.map((a) => (
-              <div key={a.id} className="py-3 flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <div className="font-semibold text-sm text-[#0F172A]">
-                    {a.data?.name || a.hostName}{' '}
-                    <span className="text-xs font-normal text-[#475569]">
-                      ({a.kind} · {a.hostName})
-                    </span>
-                  </div>
-                  <div className="text-xs text-[#475569]">
-                    {a.data?.city || 'Tanzania'} · Submitted {fmtDate(a.submitted)}
-                  </div>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setPreviewApp(a)}
-                    className="min-h-[32px] px-3 rounded-[6px] border border-[#CBD5E1] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <Eye className="w-3.5 h-3.5" />
-                    Preview
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void approveApp(a)}
-                    className="min-h-[32px] px-3 rounded-[6px] bg-[#15803D] text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <Check className="w-3.5 h-3.5" />
-                    Approve
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      updateState((d) => {
-                        const t = d.applications.find((x) => x.id === a.id);
-                        if (t) t.status = 'denied';
-                      });
-                      void updateApplicationStatus(a.id, 'denied').catch(() => {});
-                      toast('Application denied');
-                    }}
-                    className="min-h-[32px] px-3 rounded-[6px] border border-[#FECACA] text-[#B91C1C] text-xs font-semibold cursor-pointer"
-                  >
-                    Deny
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
+        </>
       )}
 
       {/* Add / Edit Property Modal */}
@@ -937,28 +1310,65 @@ export function AdminProperties() {
         </form>
       </ModalSheet>
 
-      <ModalSheet open={!!previewApp} onClose={() => setPreviewApp(null)} title={previewApp?.data?.name || 'Preview'}>
+      <ModalSheet open={!!previewApp} onClose={() => setPreviewApp(null)} title={String(previewApp?.data?.name || previewApp?.hostName || 'Application details')}>
         {previewApp && (
           <div className="space-y-4 text-sm">
             <p className="text-[#475569]">
-              {previewApp.data?.type} · {previewApp.data?.street || previewApp.data?.area}, {previewApp.data?.city}
+              {String(previewApp.data?.type || previewApp.kind)} · {String(previewApp.data?.street || previewApp.data?.area || '—')}, {String(previewApp.data?.city || 'Tanzania')}
             </p>
-            <div className="border border-[#E2E8F0] rounded-[10px] divide-y divide-[#F1F5F9]">
-              <div className="px-3.5 py-2 flex justify-between">
-                <span className="text-[#475569]">Host</span>
-                <span className="font-semibold">{previewApp.hostName}</span>
+            {previewApp.photoUrls && previewApp.photoUrls.length > 0 && (
+              <div className="grid grid-cols-2 gap-2">
+                {previewApp.photoUrls.filter((u) => isSafeImageUrl(u)).map((u, idx) => (
+                  <img
+                    key={idx}
+                    src={u}
+                    alt={`Listing photo ${idx + 1}`}
+                    referrerPolicy="no-referrer"
+                    className="aspect-[4/3] w-full object-cover rounded-[8px] border border-[#E2E8F0]"
+                  />
+                ))}
               </div>
-              <div className="px-3.5 py-2 flex justify-between">
+            )}
+            <div className="border border-[#E2E8F0] rounded-[10px] divide-y divide-[#F1F5F9]">
+              <div className="px-3.5 py-2 flex justify-between gap-2">
+                <span className="text-[#475569]">Host</span>
+                <span className="font-semibold text-right">{previewApp.hostName} ({previewApp.hostType})</span>
+              </div>
+              <div className="px-3.5 py-2 flex justify-between gap-2">
+                <span className="text-[#475569]">Contact</span>
+                <span className="font-semibold text-right text-xs">
+                  {previewApp.hostEmail || '—'} {previewApp.hostPhone ? `· ${previewApp.hostPhone}` : ''}
+                </span>
+              </div>
+              <div className="px-3.5 py-2 flex justify-between gap-2">
                 <span className="text-[#475569]">Nightly price</span>
                 <span className="font-semibold tabular-nums">{fmtUSD2(Number(previewApp.data?.price || 60))}</span>
               </div>
-              <div className="px-3.5 py-2 flex justify-between">
+              <div className="px-3.5 py-2 flex justify-between gap-2">
                 <span className="text-[#475569]">Capacity</span>
                 <span className="font-semibold tabular-nums">
-                  {previewApp.data?.guests || 2} guests · {previewApp.data?.bedrooms || 1} bd
+                  {String(previewApp.data?.guests || 2)} guests · {String(previewApp.data?.bedrooms || 1)} bd
                 </span>
               </div>
             </div>
+            {previewApp.documents && previewApp.documents.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="text-xs font-bold uppercase text-[#475569]">Submitted documents</div>
+                <div className="border border-[#E2E8F0] rounded-[10px] divide-y divide-[#F1F5F9]">
+                  {previewApp.documents.map((docItem, idx) => (
+                    <div key={idx} className="px-3.5 py-2 flex justify-between gap-2 text-xs">
+                      <span className="text-[#475569]">{docItem.label}</span>
+                      <span className="font-semibold font-mono text-[#0F172A]">{docItem.reference}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+            {previewApp.reviewReason && (
+              <div className="p-3 rounded-[8px] bg-[#FEF3C7] text-[#92400E] text-xs">
+                <b>Review reason:</b> {previewApp.reviewReason}
+              </div>
+            )}
             <button
               type="button"
               onClick={() => setPreviewApp(null)}
@@ -967,6 +1377,58 @@ export function AdminProperties() {
               Close
             </button>
           </div>
+        )}
+      </ModalSheet>
+
+      <ModalSheet
+        open={Boolean(decisionModal)}
+        onClose={() => setDecisionModal(null)}
+        title={
+          decisionModal
+            ? `${decisionModal.action.replace('_', ' ')} · ${decisionModal.label}`
+            : 'Review decision'
+        }
+      >
+        {decisionModal && (
+          <form onSubmit={(e) => void handleConfirmDecision(e)} className="space-y-3.5">
+            <label className="flex flex-col gap-1">
+              <span className="text-xs font-bold uppercase text-[#475569]">
+                {decisionModal.action === 'rejected' ||
+                decisionModal.action === 'changes_requested' ||
+                decisionModal.action === 'suspended'
+                  ? 'Reason (required) *'
+                  : 'Note (optional)'}
+              </span>
+              <textarea
+                required={
+                  decisionModal.action === 'rejected' ||
+                  decisionModal.action === 'changes_requested' ||
+                  decisionModal.action === 'suspended'
+                }
+                maxLength={1000}
+                value={decisionReason}
+                onChange={(e) => setDecisionReason(e.target.value)}
+                placeholder="Explain your decision — shown to the host and logged in Audit Log…"
+                className="min-h-[96px] p-3 rounded-[8px] border border-[#CBD5E1] text-sm"
+              />
+            </label>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setDecisionModal(null)}
+                className="flex-1 min-h-[40px] rounded-[8px] border border-[#CBD5E1] text-sm font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={decisionBusy}
+                className="flex-1 min-h-[40px] rounded-[8px] bg-[#003B95] text-white text-sm font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {decisionBusy ? 'Saving…' : 'Confirm & log'}
+              </button>
+            </div>
+          </form>
         )}
       </ModalSheet>
     </div>

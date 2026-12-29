@@ -92,7 +92,7 @@ export const createBlankDraft = (): OnboardingDraft => ({
   hood: '',
   hostTxt: '',
   photos: [],
-  instant: 'instant',
+  instant: 'request',
   price: 45,
   launch: true,
   cancel: 5,
@@ -107,7 +107,7 @@ export const createBlankDraft = (): OnboardingDraft => ({
   startDate: '',
   long: 'yes',
   maxNights: 90,
-  payout: 'ntzs',
+  payout: 'mm',
   payNo: '',
   owner: '',
   legal: {},
@@ -231,17 +231,17 @@ export function HostActivationPage() {
             [
               Wallet,
               `${S.config.commissionPct}% partner commission`,
-              'Funds wait in escrow and release directly to your bank or mobile money at check-in.',
+              'Payouts are coordinated manually after verified stays, minus the agreed commission.',
             ],
             [
               Users,
-              'Instant property publishing tools',
-              'Manage multi-unit availability, seasonal rates, and guest messages in one dashboard.',
+              'Listing review & management tools',
+              'Submit properties for review, then manage availability, seasonal rates, and guest messages in one dashboard.',
             ],
             [
               ShieldCheck,
-              'KYC & host protection',
-              'Verified guest contacts, house rules enforcement, and damage protection built in.',
+              'Verification & house rules',
+              'Guest contact details, clear house rules, and dispute review through ShortStay Support.',
             ],
           ].map(([Icon, title, desc]) => (
             <div key={title as string} className="p-4 rounded-[12px] bg-[#F8FAFC] border border-[#E2E8F0] space-y-2">
@@ -414,7 +414,7 @@ export function HostOnboardingPage() {
     },
     {
       t: 'How can guests book your place?',
-      s: 'Safeguards: house rules every guest accepts, optional damage deposit, misconduct reports, and escrow until check-in.',
+      s: 'Safeguards: house rules every guest accepts, optional damage deposit, and misconduct reports.',
       valid: true,
     },
     {
@@ -445,7 +445,7 @@ export function HostOnboardingPage() {
     },
     {
       t: 'How do you want to be paid?',
-      s: 'Payouts are released at check-in, minus the commission.',
+      s: 'Payouts are settled manually after verified stays, minus the commission.',
       valid: d.payNo.trim().length >= 6,
     },
     {
@@ -510,6 +510,17 @@ export function HostOnboardingPage() {
       }
       const hostName = (d.owner === 'business' ? d.legal.company : d.legal.name) || 'Host';
       const newAppId = `APP-${Date.now()}`;
+      const safePhotos = d.photos
+        .map((x) => x.src || '')
+        .filter((u) => /^https?:\/\//i.test(u) || (u.startsWith('/') && !u.startsWith('//')))
+        .slice(0, 10);
+      const submittedDocs = [
+        d.legal.brela ? { label: 'BRELA / Business Registration', reference: d.legal.brela } : null,
+        d.legal.tin ? { label: 'TIN Certificate', reference: d.legal.tin } : null,
+        d.legal.name ? { label: 'Owner Legal Name', reference: d.legal.name } : null,
+        d.payNo ? { label: `Payout Account (${d.payout || 'Mobile Money'})`, reference: d.payNo } : null,
+      ].filter((x): x is { label: string; reference: string } => Boolean(x));
+
       const newApp = {
         id: newAppId,
         kind: 'listing' as const,
@@ -517,6 +528,11 @@ export function HostOnboardingPage() {
         submitted: today,
         hostName,
         hostType: d.owner || 'individual',
+        hostEmail: firebaseUser?.email || '',
+        hostPhone: d.payNo || '',
+        applicantUid: firebaseUser?.uid || S.me.userId,
+        photoUrls: safePhotos,
+        documents: submittedDocs,
         data: {
           ...JSON.parse(JSON.stringify(d)),
           photos: d.photos.filter((x) => !x.err).length,
@@ -1279,25 +1295,9 @@ export function HostOnboardingPage() {
               />
             </label>
 
-            <button
-              type="button"
-              onClick={() => {
-                const tags = ['Living room', 'Bedroom', 'Kitchen', 'Exterior', 'Bathroom', 'View'];
-                patchDraft((draft) => {
-                  for (let k = 0; k < 6; k++) {
-                    draft.photos.push({
-                      vibe: k % 2 ? 'city' : 'beach',
-                      pal: (draft.photos.length + k) % 9,
-                      tag: tags[k],
-                    });
-                  }
-                });
-              }}
-              className="min-h-[38px] px-4 rounded-full border border-[#E2E8F0] bg-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              Add sample photos (demo)
-            </button>
+            <p className="text-xs text-[#64748B]">
+              Upload at least 5 clear photos of your property (10+ recommended). JPG, PNG or WebP accepted.
+            </p>
 
             <div className="flex justify-between text-sm">
               <b>{d.photos.length} photo(s) added · 5 needed to continue</b>
@@ -1377,24 +1377,18 @@ export function HostOnboardingPage() {
 
         {/* Screen 13: Booking mode */}
         {d.i === 13 && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {[
-              ['instant', 'All guests can book instantly', 'Confirmed on the spot, no approval step.', 'Recommended'],
-              ['request', 'All guests must request to book', 'You review each request first (24 h to respond).', ''],
-            ].map(([v, title, desc, rec]) => (
-              <button
-                key={v}
-                type="button"
-                onClick={() => patchDraft((draft) => (draft.instant = v as 'instant' | 'request'))}
-                className={`p-5 rounded-[20px] border-2 text-left space-y-2 cursor-pointer ${
-                  d.instant === v ? 'border-[#D90429] bg-[#FDE8EB]' : 'border-[#E2E8F0] bg-white'
-                }`}
-              >
-                {rec && <span className="text-xs font-bold text-[#15803D]">{rec}</span>}
-                <div className="font-display text-lg font-semibold">{title}</div>
-                <p className="text-sm text-[#475569]">{desc}</p>
-              </button>
-            ))}
+          <div className="max-w-xl">
+            <button
+              type="button"
+              onClick={() => patchDraft((draft) => (draft.instant = 'request'))}
+              className="w-full p-5 rounded-[20px] border-2 text-left space-y-2 cursor-pointer border-[#D90429] bg-[#FDE8EB]"
+            >
+              <span className="text-xs font-bold text-[#15803D]">Standard booking flow</span>
+              <div className="font-display text-lg font-semibold">All guests submit a booking request</div>
+              <p className="text-sm text-[#475569]">
+                New bookings stay pending until payment is received and verified manually before confirmation.
+              </p>
+            </button>
           </div>
         )}
 
@@ -1697,16 +1691,15 @@ export function HostOnboardingPage() {
         {/* Screen 20: Payouts */}
         {d.i === 20 && (
           <div className="space-y-4 max-w-xl">
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 gap-2">
               {[
-                ['ntzs', 'nTZS wallet (instant)'],
-                ['mm', 'Mobile money (Selcom)'],
-                ['bank', 'Bank (Selcom)'],
+                ['mm', 'Mobile money (manual transfer)'],
+                ['bank', 'Bank transfer'],
               ].map(([v, l]) => (
                 <button
                   key={v}
                   type="button"
-                  onClick={() => patchDraft((draft) => (draft.payout = v as 'ntzs' | 'mm' | 'bank'))}
+                  onClick={() => patchDraft((draft) => (draft.payout = v as 'mm' | 'bank'))}
                   className={`p-3 rounded-[14px] border-2 text-xs font-semibold cursor-pointer ${
                     d.payout === v ? 'border-[#D90429] bg-[#FDE8EB]' : 'border-[#E2E8F0] bg-white'
                   }`}
@@ -1717,16 +1710,11 @@ export function HostOnboardingPage() {
             </div>
             <label className="flex flex-col gap-1">
               <span className="text-xs font-bold uppercase text-[#475569]">
-                {d.payout === 'bank'
-                  ? 'Bank and account number'
-                  : d.payout === 'mm'
-                    ? 'Mobile money number'
-                    : 'nTZS wallet address or +255 number'}{' '}
-                *
+                {d.payout === 'bank' ? 'Bank and account number' : 'Mobile money number'} *
               </span>
               <input
                 value={d.payNo}
-                placeholder={d.payout === 'bank' ? 'NMB 2051xxxxxxx' : '+255 7XX XXX XXX'}
+                placeholder={d.payout === 'bank' ? 'Bank name and account number' : '+255 7XX XXX XXX'}
                 onChange={(e) => patchDraft((draft) => (draft.payNo = e.target.value))}
                 className="min-h-[46px] px-3 rounded-[12px] border border-[#E2E8F0] bg-white"
               />
@@ -1809,7 +1797,7 @@ export function HostOnboardingPage() {
                     <span className="text-xs font-bold uppercase text-[#475569]">Full legal name of business *</span>
                     <input
                       value={d.legal.company || ''}
-                      placeholder="ValenSaga Investment Limited"
+                      placeholder="Registered company name"
                       onChange={(e) => patchDraft((draft) => (draft.legal.company = e.target.value))}
                       className="min-h-[44px] px-3 rounded-[12px] border border-[#E2E8F0] bg-white"
                     />
@@ -1818,7 +1806,7 @@ export function HostOnboardingPage() {
                     <span className="text-xs font-bold uppercase text-[#475569]">BRELA registration no. *</span>
                     <input
                       value={d.legal.brela || ''}
-                      placeholder="86585"
+                      placeholder="Registration number"
                       onChange={(e) => patchDraft((draft) => (draft.legal.brela = e.target.value))}
                       className="min-h-[44px] px-3 rounded-[12px] border border-[#E2E8F0] bg-white"
                     />
@@ -1827,7 +1815,7 @@ export function HostOnboardingPage() {
                     <span className="text-xs font-bold uppercase text-[#475569]">TIN *</span>
                     <input
                       value={d.legal.tin || ''}
-                      placeholder="115-594-265"
+                      placeholder="Taxpayer ID number"
                       onChange={(e) => patchDraft((draft) => (draft.legal.tin = e.target.value))}
                       className="min-h-[44px] px-3 rounded-[12px] border border-[#E2E8F0] bg-white"
                     />
@@ -1836,7 +1824,7 @@ export function HostOnboardingPage() {
                     <span className="text-xs font-bold uppercase text-[#475569]">Trading as (optional)</span>
                     <input
                       value={d.legal.trading || ''}
-                      placeholder="GoValens"
+                      placeholder="Trading name"
                       onChange={(e) => patchDraft((draft) => (draft.legal.trading = e.target.value))}
                       className="min-h-[44px] px-3 rounded-[12px] border border-[#E2E8F0] bg-white"
                     />
@@ -1956,20 +1944,10 @@ export function HostOnboardingPage() {
       >
         <div className="text-center space-y-4">
           <p className="text-sm text-[#475569]">
-            Thanks — your listing is with our moderation team. We check the address, photos and verification, then issue
-            your property number and open bookings. Open the Admin view to approve it yourself in this demo.
+            Thanks — your listing is with our review team. We check the address, photos and verification, then approve
+            your listing before it opens for bookings.
           </p>
           <div className="flex justify-center gap-3">
-            <button
-              type="button"
-              onClick={() => {
-                setSubmittedModal(false);
-                go('admin');
-              }}
-              className="min-h-[42px] px-5 rounded-full bg-[#D90429] text-white text-sm font-semibold cursor-pointer"
-            >
-              Open admin queue
-            </button>
             <button
               type="button"
               onClick={() => {

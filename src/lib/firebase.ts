@@ -8,7 +8,11 @@ export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 
-export const BOOTSTRAP_ADMIN_EMAIL = 'greysaga@gmail.com';
+export const SUPER_ADMIN_EMAIL = 'gsaga@govalens.com';
+
+export function isSuperAdminEmail(email?: string | null): boolean {
+  return Boolean(email && email.trim().toLowerCase() === SUPER_ADMIN_EMAIL);
+}
 
 export enum OperationType {
   CREATE = 'create',

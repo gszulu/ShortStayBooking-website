@@ -29,13 +29,13 @@ import { createFirestoreBooking, updateFirestoreBookingStatus } from '../lib/fir
 import type { Booking } from '../types/shortstay';
 import { ModalSheet, SceneArtwork, fmtDate, fmtTZS, fmtUSD2 } from '../components/ui';
 
-const STEPS = ['Your selection', 'Your details', 'Final step: pay', 'Done'];
+const STEPS = ['Your selection', 'Your details', 'Final step: request', 'Done'];
 const METHODS = [
   ['mpesa', 'M-Pesa', 'Vodacom'],
   ['airtel', 'Airtel Money', 'Airtel'],
   ['mixx', 'Mixx by Yas', 'Yas (Tigo)'],
   ['halo', 'HaloPesa', 'Halotel'],
-  ['card', 'Card', 'Visa · Mastercard → nTZS'],
+  ['card', 'Card', 'Visa · Mastercard'],
 ] as const;
 
 function QRCanvas({ code }: { code: string }) {
@@ -63,44 +63,49 @@ export function StayPassCard({ booking, fresh = false }: { booking: Booking; fre
   const feePreview = cancellationFee(booking, Date.now(), today);
 
   const handleConfirmCancel = () => {
-    let refundAmt = 0;
-    let nextEscrow: Booking['payment']['escrow'] = 'refunded';
     updateState((draft) => {
-      const res = cancelBooking(draft, booking.ref, Date.now(), today);
-      if (res.ok) {
-        refundAmt = res.refund;
-        const updated = draft.bookings.find((x) => x.ref === booking.ref);
-        if (updated) nextEscrow = updated.payment.escrow;
-      }
+      cancelBooking(draft, booking.ref, Date.now(), today);
     });
     if (firebaseUser) {
-      void updateFirestoreBookingStatus(booking.ref, 'cancelled', nextEscrow).catch((err) => {
+      void updateFirestoreBookingStatus(booking.ref, 'cancelled').catch((err) => {
         console.error('Booking cancel sync failed:', err);
       });
     }
     setCancelOpen(false);
-    toast(`Cancelled. Refund ${fmtTZS(refundAmt)}`);
+    toast(
+      booking.payment.escrow === 'unpaid'
+        ? `Booking request ${booking.ref} cancelled.`
+        : `Cancelled ${booking.ref}. Request any eligible refund in your trip details.`
+    );
   };
+
+  const isUnpaid = booking.payment.escrow === 'unpaid';
+  const isPending = booking.status === 'pending';
 
   return (
     <div className="space-y-4">
       {fresh && (
         <div className="space-y-1">
-          <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#15803D]">
-            <Check className="w-4 h-4" />
-            Payment received
+          <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#92400E]">
+            <Clock className="w-4 h-4" />
+            Payment pending verification
           </span>
-          <h1 className="font-display text-3xl font-bold text-[#0F172A]">You&apos;re booked, {first}</h1>
-          <p className="text-sm text-[#475569]">We&apos;ve also sent your pass by WhatsApp, SMS and email.</p>
+          <h1 className="font-display text-3xl font-bold text-[#0F172A]">
+            Booking request received, payment not yet confirmed
+          </h1>
+          <p className="text-sm text-[#475569]">
+            Thank you, {first}. No payment has been charged online. Your reservation reference is{' '}
+            <b className="tabular-nums">{booking.ref}</b> — an administrator will verify payment manually before confirming your stay.
+          </p>
         </div>
       )}
 
       <div className="bg-[#0E2A33] text-white rounded-[24px] p-5 space-y-3 shadow-md">
         <div className="flex items-center justify-between text-xs text-[#9DB7BF]">
           <span className="font-bold uppercase tracking-wider">
-            StayToken · {PASSES[booking.pass]?.label || 'Night'} pass
+            Booking reference · {PASSES[booking.pass]?.label || 'Night'} stay
           </span>
-          <span className="tabular-nums">#{booking.ref.slice(3, 7)}</span>
+          <span className="tabular-nums">{booking.ref}</span>
         </div>
         <h3 className="font-display text-xl font-semibold text-white">
           {p.name} · {r.code}
@@ -120,12 +125,14 @@ export function StayPassCard({ booking, fresh = false }: { booking: Booking; fre
           </div>
         </div>
         <div className="bg-white rounded-[14px] p-3 w-[200px] h-[200px] mx-auto grid place-items-center">
-          <QRCanvas code={`SSPASS:${booking.ref}:${p.number}`} />
+          <QRCanvas code={`SHORTSTAY:${booking.ref}:${p.number}`} />
         </div>
         <p className="text-xs text-center text-[#9DB7BF]">
           {booking.status === 'cancelled'
-            ? 'This pass was cancelled'
-            : 'Show this code at reception or the door lock'}
+            ? 'This booking was cancelled'
+            : isPending || isUnpaid
+              ? 'Reference code only — not valid for check-in until payment is confirmed'
+              : 'Show this reference code at check-in'}
         </p>
       </div>
 
@@ -133,21 +140,23 @@ export function StayPassCard({ booking, fresh = false }: { booking: Booking; fre
         <table className="w-full text-sm">
           <tbody>
             <tr className="border-b border-[#E2E8F0]">
-              <td className="p-3.5 text-[#475569]">Paid</td>
+              <td className="p-3.5 text-[#475569]">Submitted total</td>
               <td className="p-3.5 text-right tabular-nums">
-                <b>{fmtTZS(booking.totalTZS)}</b> via {booking.payment.method}
+                <b>{fmtTZS(booking.totalTZS)}</b> ({booking.payment.method})
               </td>
             </tr>
             <tr className="border-b border-[#E2E8F0]">
-              <td className="p-3.5 text-[#475569]">Funds</td>
-              <td className="p-3.5 text-right">
-                {booking.payment.escrow === 'held'
-                  ? 'In escrow until check-in'
-                  : booking.payment.escrow === 'released'
-                    ? 'Released to host'
-                    : booking.payment.escrow === 'refunded'
-                      ? 'Refunded'
-                      : 'Partly refunded'}
+              <td className="p-3.5 text-[#475569]">Payment status</td>
+              <td className="p-3.5 text-right font-semibold">
+                {booking.payment.escrow === 'unpaid'
+                  ? 'Not yet confirmed'
+                  : booking.payment.escrow === 'held'
+                    ? 'Payment confirmed'
+                    : booking.payment.escrow === 'released'
+                      ? 'Settled'
+                      : booking.payment.escrow === 'refunded'
+                        ? 'Refunded'
+                        : 'Partly refunded'}
               </td>
             </tr>
             <tr className="border-b border-[#E2E8F0]">
@@ -177,11 +186,17 @@ export function StayPassCard({ booking, fresh = false }: { booking: Booking; fre
             <tr>
               <td className="p-3.5 text-[#475569]">Status</td>
               <td className="p-3.5 text-right">
-                {booking.status === 'confirmed' ? (
+                {booking.status === 'pending' ? (
+                  <span className="font-semibold text-[#92400E]">Pending payment confirmation</span>
+                ) : booking.status === 'confirmed' ? (
                   <span className="font-semibold text-[#15803D]">Confirmed</span>
+                ) : booking.status === 'checked_in' ? (
+                  <span className="font-semibold text-[#15803D]">Checked in</span>
+                ) : booking.status === 'completed' ? (
+                  <span className="font-semibold text-[#0F172A]">Completed</span>
                 ) : (
                   <span className="font-semibold text-[#D90429]">
-                    Cancelled · refund {fmtTZS(booking.refundTZS || 0)}
+                    Cancelled{booking.refundTZS ? ` · est. refund ${fmtTZS(booking.refundTZS)}` : ''}
                   </span>
                 )}
               </td>
@@ -190,7 +205,7 @@ export function StayPassCard({ booking, fresh = false }: { booking: Booking; fre
         </table>
       </div>
 
-      {booking.status === 'confirmed' && (
+      {(booking.status === 'pending' || booking.status === 'confirmed') && (
         <div className="grid grid-cols-2 gap-2.5">
           <button
             type="button"
@@ -229,10 +244,6 @@ export function StayPassCard({ booking, fresh = false }: { booking: Booking; fre
       )}
 
       <div className="flex items-center justify-center gap-3 text-sm pt-1">
-        <a href="https://basescan.org" target="_blank" rel="noopener noreferrer" className="text-[#D90429] font-semibold">
-          View pass on Base
-        </a>
-        <span className="text-[#94A3B8]">·</span>
         <a href="#trips" className="text-[#D90429] font-semibold">
           My trips
         </a>
@@ -767,12 +778,11 @@ export function CheckoutPage() {
 
               <div className="p-4 rounded-[14px] border-2 border-[#DBD6CE] bg-[#EFEAE1]/50 space-y-1">
                 <div className="flex items-center justify-between text-[#000000]">
-                  <b className="font-bold">Pay now</b>
+                  <b className="font-bold">Estimated total</b>
                   <b className="font-display text-xl font-bold tabular-nums">{fmtTZS(qt.subtotalTZS)}</b>
                 </div>
                 <p className="text-xs font-medium text-[#374151]">
-                  Converted 1:1 to nTZS and held in escrow until check-in. The host is paid at check-in; ShortStay keeps
-                  a {S.config.commissionPct}% commission from the host, not from you.
+                  Online payment processing is not connected yet. Submitting creates a pending booking request with payment status set to unpaid until manually verified by our team. ShortStay commission is {S.config.commissionPct}% from the host.
                 </p>
               </div>
 
@@ -795,7 +805,7 @@ export function CheckoutPage() {
                   className="flex-1 min-h-[48px] rounded-full bg-[#369BED] hover:bg-[#228BE6] text-[#000000] font-bold text-base inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
                 >
                   <Lock className="w-4 h-4" />
-                  Complete booking
+                  Submit booking request
                 </button>
               </div>
             </form>
@@ -874,7 +884,7 @@ export function CheckoutPage() {
           </div>
 
           <div className="text-xs font-medium text-[#374151]">
-            Paid in nTZS at 1 nTZS = 1 TZS. You can pay with mobile money or card.
+            Payment instructions are confirmed manually after your booking request is received.
           </div>
 
           <div
@@ -943,7 +953,7 @@ export function PayPage() {
   const qt = quote(S, { ...co, member: S.me.signedIn, now: today });
   const m = METHODS.find((x) => x[0] === co.method) || METHODS[0];
   const st = co.payState || 1;
-  const steps = ['Payment requested', 'Waiting for your approval', 'Converting to nTZS, into escrow', 'Issuing your StayToken pass'];
+  const steps = ['Preparing booking request', 'Recording preferred method', 'Saving request as pending', 'Generating reference code'];
 
   const failInfo = co.fail
     ? {
@@ -993,7 +1003,7 @@ export function PayPage() {
             messages: [
               {
                 from: 'platform',
-                text: `New booking ${res.booking.ref} confirmed and paid in nTZS.`,
+                text: `New booking request ${res.booking.ref} submitted (payment not yet confirmed).`,
                 at: today,
               },
               ...(co.guest.req ? [{ from: 'guest' as const, text: co.guest.req, at: today }] : []),
@@ -1009,7 +1019,7 @@ export function PayPage() {
             void createFirestoreBooking(
               createdBooking,
               effectiveGuestUid,
-              prop?.hostId || 'h-vsg',
+              prop?.hostId || '',
               prop?.name || 'ShortStay Property'
             ).catch((err) => {
               console.error('Booking Firestore sync failed:', err);

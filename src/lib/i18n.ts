@@ -36,7 +36,7 @@ const STRINGS = {
   },
   sw: {
     heroTitle: 'Karibu, pata malazi yako yanayofuata',
-    heroSub: 'Nyumba, vila na loji kote Tanzania. Weka nafasi kwa sekunde, lipa kwa M-Pesa, Airtel Money, Mixx au kadi — fedha zinabaki kwa wenyeji wa Tanzania.',
+    heroSub: 'Weka nafasi ya fleti, vila na loji kote Tanzania.',
     search: 'Tafuta',
     stays: 'Malazi',
     listProperty: 'Orodhesha nyumba yako',

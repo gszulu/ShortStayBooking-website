@@ -72,22 +72,9 @@ export function HomePage() {
   const lang = S.me.lang;
 
   const content = S.content || {
-    offers: [
-      {
-        title: 'Long-stay season',
-        text: 'Stay a week, save 10%. Stay a month, save 20% — paid in shillings.',
-        cta: 'Find long stays',
-        dest: 'Dar es Salaam',
-      },
-      {
-        title: 'Zanzibar festive escape',
-        text: 'Beach villas with breakfast and free cancellation on most stays.',
-        cta: 'See Zanzibar',
-        dest: 'Zanzibar',
-      },
-    ],
-    weekend: ['mikocheni-comfort-i', 'tegeta-comfort', 'moshi-kili-view'],
-    unique: ['arusha-safari-lodge', 'stone-town-suite', 'nungwi-beach-villa'],
+    offers: [],
+    weekend: [],
+    unique: [],
   };
 
   const openProps = S.properties.filter((p) => p.status === 'open');
@@ -126,35 +113,37 @@ export function HomePage() {
       </div>
 
       <div className="max-w-[1140px] mx-auto px-4 sm:px-6 lg:px-8">
-        {/* Section 1: Offers */}
-        <section className="pt-10 pb-6">
-          <h2 className="font-display text-2xl font-bold text-[#000000]">{t(lang, 'offersTitle')}</h2>
-          <p className="text-sm text-[#5A6472] mt-0.5 mb-4">{t(lang, 'offersSub')}</p>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {content.offers.map((o) => (
-              <div
-                key={o.title}
-                className="bg-white rounded-[12px] border border-[#DBD6CE] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xs"
-              >
-                <div className="space-y-1.5">
-                  <div className="text-xs font-semibold text-[#000000] inline-flex items-center gap-1">
-                    <Tag className="w-3.5 h-3.5 text-[#369BED]" />
-                    <span>Limited deal</span>
-                  </div>
-                  <h3 className="font-display text-lg font-bold text-[#000000]">{o.title}</h3>
-                  <p className="text-sm text-[#5A6472]">{o.text}</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => goCity(o.dest)}
-                  className="min-h-[40px] px-4 rounded-[6px] bg-[#369BED] hover:bg-[#228BE6] text-[#000000] font-semibold text-sm whitespace-nowrap shrink-0 cursor-pointer"
+        {/* Section 1: Offers (hidden when none are configured) */}
+        {content.offers.length > 0 && (
+          <section className="pt-10 pb-6">
+            <h2 className="font-display text-2xl font-bold text-[#000000]">{t(lang, 'offersTitle')}</h2>
+            <p className="text-sm text-[#5A6472] mt-0.5 mb-4">{t(lang, 'offersSub')}</p>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {content.offers.map((o) => (
+                <div
+                  key={o.title}
+                  className="bg-white rounded-[12px] border border-[#DBD6CE] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xs"
                 >
-                  {o.cta}
-                </button>
-              </div>
-            ))}
-          </div>
-        </section>
+                  <div className="space-y-1.5">
+                    <div className="text-xs font-semibold text-[#000000] inline-flex items-center gap-1">
+                      <Tag className="w-3.5 h-3.5 text-[#369BED]" />
+                      <span>Limited deal</span>
+                    </div>
+                    <h3 className="font-display text-lg font-bold text-[#000000]">{o.title}</h3>
+                    <p className="text-sm text-[#5A6472]">{o.text}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => goCity(o.dest)}
+                    className="min-h-[40px] px-4 rounded-[6px] bg-[#369BED] hover:bg-[#228BE6] text-[#000000] font-semibold text-sm whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    {o.cta}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
 
         {/* Section 2: Choose Destination (Horizontal Layout) */}
         <section className="py-6">
@@ -215,11 +204,17 @@ export function HomePage() {
         {/* Section 4: Homes guests love */}
         <section className="py-6">
           <h2 className="font-display text-2xl font-bold text-[#000000] mb-4">{t(lang, 'homesLoved')}</h2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {lovedProps.map((p) => (
-              <ListingCard key={p.id} p={p} S={S} best={bestFor(p.id)} />
-            ))}
-          </div>
+          {lovedProps.length > 0 ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              {lovedProps.map((p) => (
+                <ListingCard key={p.id} p={p} S={S} best={bestFor(p.id)} />
+              ))}
+            </div>
+          ) : (
+            <div className="bg-white rounded-[12px] border border-[#DBD6CE] p-6 text-sm text-[#5A6472]">
+              No stays are currently open for booking. Approved listings will appear here once published.
+            </div>
+          )}
         </section>
 
         {/* Section 5: Simple Sign in / Rewards Banner */}
@@ -1079,7 +1074,7 @@ export function PropertyPage({ id }: { id: string }) {
                             <span>{qt.ok ? freeTxt(qt) : pl.name}</span>
                           </div>
                           <div>{pl.meals}</div>
-                          <div className="text-[#5A6472]">{pl.payNow ? 'Pay online with nTZS' : 'Pay at property'}</div>
+                          <div className="text-[#5A6472]">Payment confirmed manually after request</div>
                         </td>
                         <td className="p-3.5 align-top">
                           {qt.ok && (
@@ -1203,7 +1198,7 @@ export function PropertyPage({ id }: { id: string }) {
                       </span>
                     </td>
                     <td className="p-3.5">
-                      nTZS via M-Pesa, Airtel Money, Mixx by Yas, HaloPesa or card (1 nTZS = 1 TZS)
+                      Payment is arranged and confirmed manually after your booking request is reviewed.
                     </td>
                   </tr>
                   <tr>
@@ -1418,16 +1413,16 @@ export function HelpPage() {
   const { S } = useApp();
   const faqs = [
     [
-      'How do I pay?',
-      'Every booking is paid in Tanzanian shillings using nTZS, a shilling stablecoin from Neda Labs (1 nTZS = 1 TZS). You approve a push prompt on M-Pesa, Airtel Money, Mixx by Yas or HaloPesa, or pay by card. Funds stay in escrow until check-in.',
+      'How do bookings and payments work?',
+      'Submitting a reservation creates a pending booking request. Payment is not collected automatically on this site — our team confirms your payment manually after reviewing your request.',
     ],
     [
-      'What is the StayPass?',
-      'After payment you get a StayToken pass with a QR code. Show it at reception or the door lock. It is also sent by WhatsApp and SMS.',
+      'When is my booking confirmed?',
+      'A booking stays marked as pending until payment is received and verified by our team, after which you receive confirmation details and check-in instructions.',
     ],
     [
       'Cancellation',
-      'Each rate shows its own terms. Flexible rates are free to cancel until the date shown; after that 50% is charged and no-shows pay in full. Non-refundable rates are charged in full. Any booking cancelled within 24 hours of booking is free.',
+      'Each rate shows its own terms. You can cancel a pending or confirmed booking from your Trips page. Any refund for a paid booking is handled through a refund request reviewed by our team.',
     ],
     [
       'City tax',
@@ -1435,7 +1430,7 @@ export function HelpPage() {
     ],
     [
       'Commission for hosts',
-      `ShortStay charges hosts a single-digit commission of ${S.config.commissionPct}% on completed stays. Payouts are released to your nTZS wallet or by Selcom to your bank or mobile money at check-in.`,
+      `ShortStay charges hosts a ${S.config.commissionPct}% commission on paid bookings. Host payouts are sent manually by bank transfer or mobile money after payment verification.`,
     ],
     [
       'Reviews',

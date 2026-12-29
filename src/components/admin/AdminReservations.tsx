@@ -10,11 +10,11 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import { audit, cancelBooking, normName, releasePayout } from '../../lib/engine';
+import { audit, cancelBooking, nightsBetween, normName } from '../../lib/engine';
 import { formatCurrencyValue } from '../../lib/currencies';
-import { updateFirestoreBookingStatus } from '../../lib/firestoreSync';
+import { appendAuditLog, confirmBookingPaymentAdmin, updateFirestoreBookingStatus } from '../../lib/firestoreSync';
 import type { Booking } from '../../types/shortstay';
-import { fmtDate, fmtTZS } from '../ui';
+import { ModalSheet, fmtDate, fmtTZS } from '../ui';
 
 type ReservationTab = 'all' | 'upcoming' | 'checked_in' | 'completed' | 'cancelled';
 
@@ -61,14 +61,16 @@ function statusBadge(status: Booking['status']) {
 
 function paymentBadge(escrow: Booking['payment']['escrow']) {
   switch (escrow) {
+    case 'unpaid':
+      return <span className="px-2 py-0.5 rounded-[6px] bg-[#FEE2E2] text-[#991B1B] text-xs font-semibold">Unpaid</span>;
     case 'held':
-      return <span className="px-2 py-0.5 rounded-[6px] bg-[#FEF3C7] text-[#92400E] text-xs font-semibold">Escrow held</span>;
+      return <span className="px-2 py-0.5 rounded-[6px] bg-[#DBEAFE] text-[#1E40AF] text-xs font-semibold">Payment confirmed</span>;
     case 'released':
       return <span className="px-2 py-0.5 rounded-[6px] bg-[#DCFCE7] text-[#166534] text-xs font-semibold">Paid out</span>;
     case 'refunded':
       return <span className="px-2 py-0.5 rounded-[6px] bg-[#F1F5F9] text-[#475569] text-xs font-semibold">Refunded</span>;
     case 'part-released':
-      return <span className="px-2 py-0.5 rounded-[6px] bg-[#E0E7FF] text-[#3730A3] text-xs font-semibold">Partial payout</span>;
+      return <span className="px-2 py-0.5 rounded-[6px] bg-[#E0E7FF] text-[#3730A3] text-xs font-semibold">Partial refund</span>;
   }
 }
 
@@ -78,8 +80,22 @@ export function AdminReservations() {
   const [searchTerm, setSearchTerm] = useState('');
   const [drawerRef, setDrawerRef] = useState<string | null>(null);
   const [busyRef, setBusyRef] = useState<string | null>(null);
+  const [payModalBooking, setPayModalBooking] = useState<Booking | null>(null);
+  const [paymentRef, setPaymentRef] = useState('');
+  const [paymentDate, setPaymentDate] = useState(today);
+  const [payErr, setPayErr] = useState<string | null>(null);
 
   const selectedBooking = drawerRef ? S.bookings.find((b) => b.ref === drawerRef) || null : null;
+
+  const expectedTotalTZS = (b: Booking): number | null => {
+    const prop = S.properties.find((p) => p.id === b.propertyId);
+    if (!prop) return null;
+    const room = prop.rooms.find((r) => r.id === b.roomTypeId) || prop.rooms[0];
+    if (!room) return null;
+    const nights = Math.max(1, nightsBetween(b.checkIn, b.checkOut).length);
+    const raw = room.base * nights * Math.max(1, b.rooms || 1);
+    return prop.currency === 'USD' ? Math.round(raw * S.config.fx) : Math.round(raw);
+  };
 
   useEffect(() => {
     if (!drawerRef) return;
@@ -119,36 +135,73 @@ export function AdminReservations() {
 
   const actor = `admin:${firebaseUser?.email || 'staff'}`;
 
-  const handleConfirm = async (b: Booking) => {
-    setBusyRef(b.ref);
+  const openConfirmPayment = (b: Booking) => {
+    setPayModalBooking(b);
+    setPaymentRef(b.paymentRef || '');
+    setPaymentDate(b.paymentDate || today);
+    setPayErr(null);
+  };
+
+  const handleConfirmPaymentSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!payModalBooking) return;
+    const cleanRef = paymentRef.trim();
+    const cleanDate = paymentDate.trim();
+    if (!cleanRef || !cleanDate) {
+      setPayErr('Enter both a payment reference and payment date.');
+      return;
+    }
+    setBusyRef(payModalBooking.ref);
+    setPayErr(null);
     try {
+      const ref = payModalBooking.ref;
+      const exp = expectedTotalTZS(payModalBooking);
       updateState((d) => {
-        const target = d.bookings.find((x) => x.ref === b.ref);
-        if (target) target.status = 'confirmed';
-        audit(d, actor, 'Confirmed reservation', b.ref);
+        const target = d.bookings.find((x) => x.ref === ref);
+        if (target) {
+          target.status = 'confirmed';
+          target.payment.escrow = 'held';
+          target.paymentRef = cleanRef;
+          target.paymentDate = cleanDate;
+        }
+        audit(d, actor, 'Confirmed payment received', `${ref} · ref ${cleanRef} · ${cleanDate}`);
       });
-      await updateFirestoreBookingStatus(b.ref, 'confirmed', b.payment.escrow);
-      toast(`Confirmed ${b.ref}`);
+      await confirmBookingPaymentAdmin(ref, cleanRef, cleanDate);
+      if (firebaseUser) {
+        await appendAuditLog({
+          actorUid: firebaseUser.uid,
+          actorEmail: firebaseUser.email || 'admin',
+          action: 'Confirm payment received',
+          targetType: 'booking',
+          targetId: ref,
+          reason: `Payment ref ${cleanRef} on ${cleanDate}. Submitted ${fmtTZS(payModalBooking.totalTZS)}${
+            exp !== null ? ` · Listing expected ${fmtTZS(exp)}` : ''
+          }`,
+        });
+      }
+      toast(`Payment confirmed for ${ref}`);
+      setPayModalBooking(null);
     } finally {
       setBusyRef(null);
     }
   };
 
   const handleCheckIn = async (b: Booking) => {
+    if (b.status !== 'confirmed') {
+      toast('Confirm payment received before checking in.');
+      return;
+    }
     setBusyRef(b.ref);
     try {
       updateState((d) => {
         const target = d.bookings.find((x) => x.ref === b.ref);
         if (target) {
           target.status = 'checked_in';
-          if (target.payment.escrow === 'held') {
-            releasePayout(d, b.ref, 'admin-checkin');
-          }
         }
         audit(d, actor, 'Marked checked-in', b.ref);
       });
-      await updateFirestoreBookingStatus(b.ref, 'checked_in', 'released');
-      toast(`${b.ref} checked in & host payout released`);
+      await updateFirestoreBookingStatus(b.ref, 'checked_in');
+      toast(`${b.ref} marked checked in`);
     } finally {
       setBusyRef(null);
     }
@@ -157,16 +210,14 @@ export function AdminReservations() {
   const handleComplete = async (b: Booking) => {
     setBusyRef(b.ref);
     try {
-      const nextEscrow = b.payment.escrow === 'held' ? 'released' : b.payment.escrow;
       updateState((d) => {
         const target = d.bookings.find((x) => x.ref === b.ref);
         if (target) {
           target.status = 'completed';
-          target.payment.escrow = nextEscrow;
         }
         audit(d, actor, 'Marked stay completed', b.ref);
       });
-      await updateFirestoreBookingStatus(b.ref, 'completed', nextEscrow);
+      await updateFirestoreBookingStatus(b.ref, 'completed');
       toast(`${b.ref} marked completed`);
     } finally {
       setBusyRef(null);
@@ -177,24 +228,28 @@ export function AdminReservations() {
     setBusyRef(b.ref);
     try {
       let refundAmt = 0;
-      let nextEscrow: Booking['payment']['escrow'] = 'refunded';
       updateState((d) => {
         const res = cancelBooking(d, b.ref, Date.now(), today);
         if (res.ok) {
           refundAmt = res.refund;
-          const updated = d.bookings.find((x) => x.ref === b.ref);
-          if (updated) nextEscrow = updated.payment.escrow;
         } else {
           const target = d.bookings.find((x) => x.ref === b.ref);
-          if (target) {
-            target.status = 'cancelled';
-            target.payment.escrow = 'refunded';
-          }
+          if (target) target.status = 'cancelled';
         }
-        audit(d, actor, 'Cancelled booking', `${b.ref} · refund ${fmtTZS(refundAmt)}`);
+        audit(d, actor, 'Cancelled booking', `${b.ref} · est. refund ${fmtTZS(refundAmt)}`);
       });
-      await updateFirestoreBookingStatus(b.ref, 'cancelled', nextEscrow);
-      toast(`Cancelled ${b.ref} · Refund ${fmtTZS(refundAmt)}`);
+      await updateFirestoreBookingStatus(b.ref, 'cancelled');
+      if (firebaseUser) {
+        await appendAuditLog({
+          actorUid: firebaseUser.uid,
+          actorEmail: firebaseUser.email || 'admin',
+          action: 'Cancel booking',
+          targetType: 'booking',
+          targetId: b.ref,
+          reason: `Booking cancelled (payment status unchanged; handle refunds in Refunds desk).`,
+        });
+      }
+      toast(`Cancelled ${b.ref}`);
     } finally {
       setBusyRef(null);
     }
@@ -286,8 +341,9 @@ export function AdminReservations() {
                   const prop = S.properties.find((p) => p.id === b.propertyId);
                   const room = prop?.rooms.find((r) => r.id === b.roomTypeId);
                   const payoutUSD = S.config.fx ? b.hostNetTZS / S.config.fx : 0;
-                  const canConfirm = b.status === 'pending';
-                  const canCheckIn = b.status === 'pending' || b.status === 'confirmed';
+                  const expTZS = expectedTotalTZS(b);
+                  const canConfirmPayment = b.payment.escrow === 'unpaid' && b.status !== 'cancelled';
+                  const canCheckIn = b.status === 'confirmed';
                   const canCancel = b.status === 'pending' || b.status === 'confirmed' || b.status === 'checked_in';
                   const isBusy = busyRef === b.ref;
 
@@ -320,25 +376,37 @@ export function AdminReservations() {
                         <div className="text-xs text-[#475569]">→ {fmtDate(b.checkOut)}</div>
                       </td>
                       <td className="py-3 px-3.5 align-top text-right tabular-nums whitespace-nowrap">
-                        <div className="font-bold text-[#0F172A]">{fmtTZS(b.hostNetTZS)}</div>
-                        <div className="text-xs text-[#475569]">
-                          {formatCurrencyValue(payoutUSD, S.me.currency || 'USD', S.config.fx)}
+                        <div className="font-bold text-[#0F172A]">{fmtTZS(b.totalTZS)}</div>
+                        {expTZS !== null && (
+                          <div
+                            className={`text-[11px] ${
+                              Math.abs(expTZS - b.totalTZS) > 2000 ? 'text-[#B91C1C] font-semibold' : 'text-[#475569]'
+                            }`}
+                          >
+                            Exp: {fmtTZS(expTZS)}
+                          </div>
+                        )}
+                        <div className="text-[11px] text-[#64748B]">
+                          Net: {formatCurrencyValue(payoutUSD, S.me.currency || 'USD', S.config.fx)}
                         </div>
                       </td>
                       <td className="py-3 px-3.5 align-top">
                         {paymentBadge(b.payment.escrow)}
-                        <div className="text-[11px] text-[#475569] mt-1">{b.payment.method}</div>
+                        <div className="text-[11px] text-[#475569] mt-1">
+                          {b.payment.method}
+                          {b.paymentRef ? ` · ${b.paymentRef}` : ''}
+                        </div>
                       </td>
                       <td className="py-3 px-3.5 align-top text-right">
                         <div className="inline-flex flex-wrap justify-end gap-1.5">
-                          {canConfirm && (
+                          {canConfirmPayment && (
                             <button
                               type="button"
                               disabled={isBusy}
-                              onClick={() => void handleConfirm(b)}
+                              onClick={() => openConfirmPayment(b)}
                               className="min-h-[30px] px-2.5 rounded-[6px] bg-[#003B95] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
                             >
-                              Confirm
+                              Confirm payment
                             </button>
                           )}
                           {canCheckIn && (
@@ -482,35 +550,60 @@ export function AdminReservations() {
 
                     <div className="space-y-2 text-sm">
                       <h3 className="text-xs font-bold uppercase tracking-wider text-[#475569]">Financial Breakdown</h3>
-                      <div className="border border-[#E2E8F0] rounded-[10px] divide-y divide-[#F1F5F9] tabular-nums">
-                        <div className="px-4 py-2.5 flex justify-between">
-                          <span className="text-[#475569]">Guest total paid ({selectedBooking.payment.method})</span>
-                          <span className="font-semibold text-[#0F172A]">{fmtTZS(selectedBooking.totalTZS)}</span>
-                        </div>
-                        <div className="px-4 py-2.5 flex justify-between">
-                          <span className="text-[#475569]">ShortStay commission</span>
-                          <span className="text-[#475569]">−{fmtTZS(selectedBooking.commissionTZS)}</span>
-                        </div>
-                        <div className="px-4 py-2.5 flex justify-between bg-[#F8FAFC]">
-                          <span className="font-semibold text-[#0F172A]">Net host payout</span>
-                          <span className="font-bold text-[#15803D]">{fmtTZS(selectedBooking.hostNetTZS)}</span>
-                        </div>
-                      </div>
+                      {(() => {
+                        const expTZS = expectedTotalTZS(selectedBooking);
+                        return (
+                          <div className="border border-[#E2E8F0] rounded-[10px] divide-y divide-[#F1F5F9] tabular-nums">
+                            <div className="px-4 py-2.5 flex justify-between">
+                              <span className="text-[#475569]">Submitted total ({selectedBooking.payment.method})</span>
+                              <span className="font-semibold text-[#0F172A]">{fmtTZS(selectedBooking.totalTZS)}</span>
+                            </div>
+                            {expTZS !== null && (
+                              <div className="px-4 py-2.5 flex justify-between">
+                                <span className="text-[#475569]">Expected total (from listing price)</span>
+                                <span className={Math.abs(expTZS - selectedBooking.totalTZS) > 2000 ? 'font-bold text-[#B91C1C]' : 'font-semibold text-[#0F172A]'}>
+                                  {fmtTZS(expTZS)}
+                                </span>
+                              </div>
+                            )}
+                            {selectedBooking.paymentRef && (
+                              <div className="px-4 py-2.5 flex justify-between">
+                                <span className="text-[#475569]">Payment ref / date</span>
+                                <span className="font-mono text-xs text-[#0F172A]">
+                                  {selectedBooking.paymentRef} ({selectedBooking.paymentDate || '—'})
+                                </span>
+                              </div>
+                            )}
+                            <div className="px-4 py-2.5 flex justify-between">
+                              <span className="text-[#475569]">Refunded so far</span>
+                              <span className="text-[#475569]">{fmtTZS(selectedBooking.refundedTZS || 0)}</span>
+                            </div>
+                            <div className="px-4 py-2.5 flex justify-between">
+                              <span className="text-[#475569]">ShortStay commission</span>
+                              <span className="text-[#475569]">−{fmtTZS(selectedBooking.commissionTZS)}</span>
+                            </div>
+                            <div className="px-4 py-2.5 flex justify-between bg-[#F8FAFC]">
+                              <span className="font-semibold text-[#0F172A]">Net host payout</span>
+                              <span className="font-bold text-[#15803D]">{fmtTZS(selectedBooking.hostNetTZS)}</span>
+                            </div>
+                          </div>
+                        );
+                      })()}
                     </div>
                   </div>
 
                   <div className="p-5 border-t border-[#E2E8F0] bg-[#F8FAFC] flex flex-wrap gap-2">
-                    {selectedBooking.status === 'pending' && (
+                    {selectedBooking.payment.escrow === 'unpaid' && selectedBooking.status !== 'cancelled' && (
                       <button
                         type="button"
                         disabled={isBusy}
-                        onClick={() => void handleConfirm(selectedBooking)}
+                        onClick={() => openConfirmPayment(selectedBooking)}
                         className="flex-1 min-h-[40px] px-4 rounded-[8px] bg-[#003B95] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
                       >
-                        Confirm booking
+                        Confirm payment received
                       </button>
                     )}
-                    {(selectedBooking.status === 'pending' || selectedBooking.status === 'confirmed') && (
+                    {selectedBooking.status === 'confirmed' && (
                       <button
                         type="button"
                         disabled={isBusy}
@@ -537,7 +630,7 @@ export function AdminReservations() {
                         onClick={() => void handleCancel(selectedBooking)}
                         className="min-h-[40px] px-4 rounded-[8px] border border-[#FECACA] bg-white text-[#B91C1C] text-xs font-semibold cursor-pointer disabled:opacity-50"
                       >
-                        Cancel &amp; refund
+                        Cancel booking
                       </button>
                     )}
                   </div>
@@ -547,6 +640,78 @@ export function AdminReservations() {
           </aside>
         </div>
       )}
+
+      <ModalSheet
+        open={Boolean(payModalBooking)}
+        onClose={() => setPayModalBooking(null)}
+        title={payModalBooking ? `Confirm payment received · ${payModalBooking.ref}` : 'Confirm payment'}
+      >
+        {payModalBooking && (() => {
+          const expTZS = expectedTotalTZS(payModalBooking);
+          const mismatch = expTZS !== null && Math.abs(expTZS - payModalBooking.totalTZS) > 2000;
+          return (
+            <form onSubmit={(e) => void handleConfirmPaymentSubmit(e)} className="space-y-4">
+              <div className="border border-[#E2E8F0] rounded-[10px] divide-y divide-[#F1F5F9] text-sm tabular-nums">
+                <div className="px-3.5 py-2 flex justify-between">
+                  <span className="text-[#475569]">Submitted total</span>
+                  <span className="font-bold text-[#0F172A]">{fmtTZS(payModalBooking.totalTZS)}</span>
+                </div>
+                {expTZS !== null && (
+                  <div className="px-3.5 py-2 flex justify-between">
+                    <span className="text-[#475569]">Expected total (listing price)</span>
+                    <span className={`font-bold ${mismatch ? 'text-[#B91C1C]' : 'text-[#15803D]'}`}>
+                      {fmtTZS(expTZS)}
+                    </span>
+                  </div>
+                )}
+              </div>
+              {mismatch && (
+                <div className="p-3 rounded-[8px] bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#991B1B]">
+                  Submitted total differs from the current listing price estimate. Verify the received amount carefully before confirming.
+                </div>
+              )}
+              <label className="flex flex-col gap-1">
+                <span className="text-xs font-bold uppercase text-[#475569]">Payment reference *</span>
+                <input
+                  required
+                  maxLength={120}
+                  value={paymentRef}
+                  onChange={(e) => setPaymentRef(e.target.value)}
+                  placeholder="e.g. MPESA-QWE123456 or bank slip ref"
+                  className="min-h-[42px] px-3 rounded-[8px] border border-[#CBD5E1] text-sm"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="text-xs font-bold uppercase text-[#475569]">Payment date *</span>
+                <input
+                  required
+                  type="date"
+                  value={paymentDate}
+                  onChange={(e) => setPaymentDate(e.target.value)}
+                  className="min-h-[42px] px-3 rounded-[8px] border border-[#CBD5E1] text-sm"
+                />
+              </label>
+              {payErr && <p className="text-xs text-[#B91C1C] font-semibold">{payErr}</p>}
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPayModalBooking(null)}
+                  className="flex-1 min-h-[40px] rounded-[8px] border border-[#CBD5E1] text-sm font-semibold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={busyRef === payModalBooking.ref}
+                  className="flex-1 min-h-[40px] rounded-[8px] bg-[#003B95] text-white text-sm font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  Confirm &amp; log
+                </button>
+              </div>
+            </form>
+          );
+        })()}
+      </ModalSheet>
     </div>
   );
 }

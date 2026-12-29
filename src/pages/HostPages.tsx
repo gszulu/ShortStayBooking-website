@@ -29,10 +29,13 @@ import {
   isNameUnique,
   night,
   nightsBetween,
-  releasePayout,
   reviewScore,
 } from '../lib/engine';
-import { updateHostPropertyStatus } from '../lib/firestoreSync';
+import {
+  createComplaintFirestore,
+  updateFirestoreBookingStatus,
+  updateHostPropertyStatus,
+} from '../lib/firestoreSync';
 import { ModalSheet, SceneArtwork, fmtDate, fmtTZS, fmtUSD } from '../components/ui';
 
 const HOST_NAV = [
@@ -98,7 +101,7 @@ function HostLayout({ cur, children }: { cur: string; children: React.ReactNode 
     );
   }
 
-  const mineP = S.properties.filter((p) => p.hostId === 'h-vsg' || p.hostId === S.me.userId);
+  const mineP = S.properties.filter((p) => Boolean(S.me.userId) && p.hostId === S.me.userId);
   const unread = S.threads
     .filter((t) => mineP.some((p) => p.id === t.propertyId))
     .reduce((s, t) => s + t.unread, 0);
@@ -145,8 +148,8 @@ function HostLayout({ cur, children }: { cur: string; children: React.ReactNode 
 }
 
 export function HostTodayPage() {
-  const { S, today, hostProperty, updateState, toast } = useApp();
-  const mineP = S.properties.filter((p) => p.hostId === 'h-vsg');
+  const { S, today, hostProperty, updateState, toast, firebaseUser } = useApp();
+  const mineP = S.properties.filter((p) => Boolean(S.me.userId) && p.hostId === S.me.userId);
   const mineB = S.bookings.filter((b) => mineP.some((p) => p.id === b.propertyId) && b.status === 'confirmed');
   const arr = mineB.filter((b) => b.checkIn === today);
   const dep = mineB.filter((b) => b.checkOut === today);
@@ -159,24 +162,39 @@ export function HostTodayPage() {
     .sort((a, b) => a.checkIn.localeCompare(b.checkIn));
   const p = S.properties.find((x) => x.id === hostProperty) || mineP[0];
   const days = Array.from({ length: 14 }, (_, i) => addDays(today, i));
-  const pendingApps = S.applications.filter((a) => a.kind === 'listing' && a.status === 'pending');
+  const pendingApps = S.applications.filter(
+    (a) => a.kind === 'listing' && a.status === 'pending' && a.applicantUid === firebaseUser?.uid
+  );
 
-  const markCheckedIn = (ref: string) => {
-    let paidMsg = '';
-    updateState((draft) => {
-      const po = releasePayout(draft, ref, 'check-in');
-      if (po) paidMsg = `Checked in. ${fmtTZS(po.netTZS)} released to ${po.method}`;
-    });
-    if (paidMsg) toast(paidMsg);
+  const markCheckedIn = async (ref: string) => {
+    const target = S.bookings.find((x) => x.ref === ref);
+    if (!target || target.status !== 'confirmed') {
+      toast('Only confirmed bookings can be marked checked in');
+      return;
+    }
+    try {
+      if (firebaseUser) {
+        await updateFirestoreBookingStatus(ref, 'checked_in');
+      }
+      updateState((draft) => {
+        const b = draft.bookings.find((x) => x.ref === ref);
+        if (b && b.status === 'confirmed') {
+          b.status = 'checked_in';
+        }
+      });
+      toast(`Booking ${ref} marked checked in.`);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not update booking status');
+    }
   };
 
   return (
     <HostLayout cur="host">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="font-display text-3xl font-bold">Habari, GoValens team</h1>
+          <h1 className="font-display text-3xl font-bold">Habari, {S.users.find((u) => u.id === S.me.userId)?.name || firebaseUser?.displayName || 'Host'}</h1>
           <p className="text-sm text-[#475569]">
-            {fmtDate(today, { weekday: 'long', day: 'numeric', month: 'long' })} · {mineP.length} properties
+            {fmtDate(today, { weekday: 'long', day: 'numeric', month: 'long' })} · {mineP.length} propert{mineP.length === 1 ? 'y' : 'ies'}
           </p>
         </div>
         {p && (
@@ -195,7 +213,7 @@ export function HostTodayPage() {
           ['Arrivals today', String(arr.length), 'host-reservations'],
           ['Departures today', String(dep.length), 'host-reservations'],
           ['Unread messages', String(unread), 'host-inbox'],
-          ['Due at check-in', fmtTZS(due), 'host-payouts'],
+          ['Confirmed (net)', fmtTZS(due), 'host-payouts'],
         ].map(([label, val, href]) => (
           <a
             key={label}
@@ -340,14 +358,18 @@ export function HostTodayPage() {
 }
 
 export function HostReservationsPage() {
-  const { S, today, updateState, toast } = useApp();
+  const { S, today, updateState, toast, firebaseUser } = useApp();
   const [by, setBy] = useState<'checkIn' | 'checkOut' | 'bookedAt'>('checkIn');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [status, setStatus] = useState('all');
   const [per, setPer] = useState(10);
+  const [cmpBookingRef, setCmpBookingRef] = useState<string | null>(null);
+  const [cmpSubject, setCmpSubject] = useState('');
+  const [cmpDesc, setCmpDesc] = useState('');
+  const [cmpBusy, setCmpBusy] = useState(false);
 
-  const mineP = S.properties.filter((p) => p.hostId === 'h-vsg');
+  const mineP = S.properties.filter((p) => Boolean(S.me.userId) && p.hostId === S.me.userId);
   const mineB = S.bookings.filter((b) => mineP.some((p) => p.id === b.propertyId));
 
   const filtered = mineB
@@ -447,9 +469,9 @@ export function HostReservationsPage() {
             onChange={(e) => setStatus(e.target.value)}
             className="min-h-[40px] px-3 rounded-[10px] border border-[#E2E8F0] bg-white text-sm"
           >
-            {['all', 'confirmed', 'cancelled', 'no_show'].map((s) => (
+            {['all', 'pending', 'confirmed', 'checked_in', 'completed', 'cancelled', 'no_show'].map((s) => (
               <option key={s} value={s}>
-                {s}
+                {s.replace('_', ' ')}
               </option>
             ))}
           </select>
@@ -510,25 +532,29 @@ export function HostReservationsPage() {
                     <td className="p-3.5 whitespace-nowrap">{fmtDate(b.checkOut)}</td>
                     <td className="p-3.5 text-right tabular-nums">
                       <b>{fmtTZS(b.totalTZS)}</b>
-                      <div className="text-xs text-[#475569]">via {b.payment.method} · nTZS</div>
+                      <div className="text-xs text-[#475569]">
+                        {b.payment.escrow === 'unpaid' ? 'Unpaid request' : b.payment.escrow.replace('-', ' ')}
+                      </div>
                     </td>
                     <td className="p-3.5 text-right tabular-nums">
                       {fmtTZS(b.commissionTZS)}
                       <div className="text-xs text-[#475569]">
-                        {S.config.commissionPct}% → {fmtTZS(b.hostNetTZS)} to you
+                        {S.config.commissionPct}% → {fmtTZS(b.hostNetTZS)} net
                       </div>
                     </td>
                     <td className="p-3.5">
                       <span
-                        className={`text-xs font-bold ${
-                          b.status === 'confirmed'
+                        className={`text-xs font-bold capitalize ${
+                          b.status === 'confirmed' || b.status === 'checked_in' || b.status === 'completed'
                             ? 'text-[#15803D]'
-                            : b.status === 'no_show'
-                              ? 'text-[#D90429]'
-                              : 'text-[#475569]'
+                            : b.status === 'pending'
+                              ? 'text-[#D97706]'
+                              : b.status === 'no_show'
+                                ? 'text-[#D90429]'
+                                : 'text-[#475569]'
                         }`}
                       >
-                        {b.status === 'confirmed' ? 'OK' : b.status === 'no_show' ? 'No-show' : 'Cancelled'}
+                        {b.status.replace('_', ' ')}
                       </span>
                     </td>
                     <td className="p-3.5 tabular-nums">
@@ -538,21 +564,99 @@ export function HostReservationsPage() {
                       </div>
                     </td>
                     <td className="p-3.5">
-                      {b.status === 'confirmed' && b.checkIn <= today && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {b.status === 'confirmed' && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  if (firebaseUser) await updateFirestoreBookingStatus(b.ref, 'checked_in');
+                                  updateState((d) => {
+                                    const target = d.bookings.find((x) => x.ref === b.ref);
+                                    if (target && target.status === 'confirmed') target.status = 'checked_in';
+                                  });
+                                  toast('Marked as checked in');
+                                } catch (err) {
+                                  toast(err instanceof Error ? err.message : 'Could not update status');
+                                }
+                              }}
+                              className="min-h-[34px] px-3 rounded-full border border-[#E2E8F0] text-xs font-semibold cursor-pointer"
+                            >
+                              Check in
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  if (firebaseUser) await updateFirestoreBookingStatus(b.ref, 'completed');
+                                  updateState((d) => {
+                                    const target = d.bookings.find((x) => x.ref === b.ref);
+                                    if (target && target.status === 'confirmed') target.status = 'completed';
+                                  });
+                                  toast('Marked as completed');
+                                } catch (err) {
+                                  toast(err instanceof Error ? err.message : 'Could not update status');
+                                }
+                              }}
+                              className="min-h-[34px] px-3 rounded-full border border-[#E2E8F0] text-xs font-semibold cursor-pointer"
+                            >
+                              Complete
+                            </button>
+                            {b.checkIn <= today && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    if (firebaseUser) await updateFirestoreBookingStatus(b.ref, 'no_show');
+                                    updateState((d) => {
+                                      const target = d.bookings.find((x) => x.ref === b.ref);
+                                      if (target && target.status === 'confirmed') target.status = 'no_show';
+                                    });
+                                    toast('Marked as no-show');
+                                  } catch (err) {
+                                    toast(err instanceof Error ? err.message : 'Could not update status');
+                                  }
+                                }}
+                                className="min-h-[34px] px-3 rounded-full border border-[#E2E8F0] text-xs font-semibold cursor-pointer"
+                              >
+                                No-show
+                              </button>
+                            )}
+                          </>
+                        )}
+                        {b.status === 'checked_in' && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                if (firebaseUser) await updateFirestoreBookingStatus(b.ref, 'completed');
+                                updateState((d) => {
+                                  const target = d.bookings.find((x) => x.ref === b.ref);
+                                  if (target && target.status === 'checked_in') target.status = 'completed';
+                                });
+                                toast('Marked as completed');
+                              } catch (err) {
+                                toast(err instanceof Error ? err.message : 'Could not update status');
+                              }
+                            }}
+                            className="min-h-[34px] px-3 rounded-full border border-[#E2E8F0] text-xs font-semibold cursor-pointer"
+                          >
+                            Complete
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => {
-                            updateState((d) => {
-                              const target = d.bookings.find((x) => x.ref === b.ref);
-                              if (target) target.status = 'no_show';
-                            });
-                            toast('Marked as no-show — guest pays in full');
+                            setCmpBookingRef(b.ref);
+                            setCmpSubject('');
+                            setCmpDesc('');
                           }}
-                          className="min-h-[34px] px-3 rounded-full border border-[#E2E8F0] text-xs font-semibold cursor-pointer"
+                          className="min-h-[34px] px-3 rounded-full border border-[#E2E8F0] text-xs font-semibold cursor-pointer hover:bg-[#FEF3C7]"
                         >
-                          No-show
+                          Complaint
                         </button>
-                      )}
+                      </div>
                     </td>
                   </tr>
                 );
@@ -568,13 +672,80 @@ export function HostReservationsPage() {
         </table>
       </div>
       <p className="text-xs text-[#475569]">{filtered.length} reservation(s). Net figure is total minus commission.</p>
+
+      <ModalSheet open={!!cmpBookingRef} onClose={() => setCmpBookingRef(null)} title={`Report issue · ${cmpBookingRef || ''}`}>
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!firebaseUser || !cmpBookingRef) {
+              toast('Sign in first to file a complaint');
+              return;
+            }
+            const bk = S.bookings.find((x) => x.ref === cmpBookingRef);
+            const prop = bk ? S.properties.find((x) => x.id === bk.propertyId) : undefined;
+            if (!bk) return;
+            setCmpBusy(true);
+            try {
+              await createComplaintFirestore({
+                bookingRef: bk.ref,
+                propertyId: bk.propertyId,
+                propertyName: prop?.name || bk.propertyId,
+                guestUid: bk.guestId || 'guest',
+                hostUid: firebaseUser.uid,
+                reporterUid: firebaseUser.uid,
+                reporterRole: 'host',
+                reporterName: firebaseUser.displayName || 'Host',
+                subject: cmpSubject.trim(),
+                description: cmpDesc.trim(),
+              });
+              setCmpBookingRef(null);
+              toast('Complaint submitted to Super Admin');
+            } catch (err) {
+              toast(err instanceof Error ? err.message : 'Could not submit complaint');
+            } finally {
+              setCmpBusy(false);
+            }
+          }}
+          className="space-y-3"
+        >
+          <label className="flex flex-col gap-1">
+            <span className="text-xs font-bold uppercase text-[#475569]">Subject</span>
+            <input
+              required
+              maxLength={120}
+              value={cmpSubject}
+              onChange={(e) => setCmpSubject(e.target.value)}
+              placeholder="e.g. Property damage or late check-out"
+              className="min-h-[42px] px-3 rounded-[10px] border border-[#E2E8F0] text-sm"
+            />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-xs font-bold uppercase text-[#475569]">Details</span>
+            <textarea
+              required
+              maxLength={2000}
+              value={cmpDesc}
+              onChange={(e) => setCmpDesc(e.target.value)}
+              className="min-h-[96px] p-3 rounded-[10px] border border-[#E2E8F0] text-sm"
+            />
+          </label>
+          <div className="flex gap-2">
+            <button type="button" onClick={() => setCmpBookingRef(null)} className="flex-1 min-h-[40px] rounded-full border border-[#E2E8F0] text-sm font-semibold cursor-pointer">
+              Cancel
+            </button>
+            <button type="submit" disabled={cmpBusy} className="flex-1 min-h-[40px] rounded-full bg-[#0B1F3A] text-white text-sm font-semibold cursor-pointer disabled:opacity-50">
+              {cmpBusy ? 'Submitting…' : 'Submit complaint'}
+            </button>
+          </div>
+        </form>
+      </ModalSheet>
     </HostLayout>
   );
 }
 
 export function HostCalendarPage() {
   const { S, today, hostProperty, updateState, toast } = useApp();
-  const mineP = S.properties.filter((p) => p.hostId === 'h-vsg');
+  const mineP = S.properties.filter((p) => Boolean(S.me.userId) && p.hostId === S.me.userId);
   const p = S.properties.find((x) => x.id === hostProperty) || mineP[0];
 
   const [start, setStart] = useState(today);
@@ -822,11 +993,36 @@ export function HostCalendarPage() {
 
 export function HostListingsPage() {
   const { S, today, updateState, toast, firebaseUser } = useApp();
-  const mineP = S.properties.filter((p) => p.hostId === 'h-vsg' || p.hostId === S.me.userId);
+  const mineP = S.properties.filter((p) => Boolean(S.me.userId) && p.hostId === S.me.userId);
+  const myApps = S.applications.filter(
+    (a) => a.kind === 'listing' && (a.applicantUid === firebaseUser?.uid || a.applicantUid === S.me.userId)
+  );
   const [snoozeTarget, setSnoozeTarget] = useState<string | null>(null);
   const [reopenDate, setReopenDate] = useState(addDays(today, 14));
   const [renameTarget, setRenameTarget] = useState<string | null>(null);
   const [newName, setNewName] = useState('');
+  const [editTarget, setEditTarget] = useState<string | null>(null);
+  const [editAbout, setEditAbout] = useState('');
+  const [editPrice, setEditPrice] = useState('');
+  const [editCleaning, setEditCleaning] = useState('');
+  const [editBedrooms, setEditBedrooms] = useState('1');
+  const [editBathrooms, setEditBathrooms] = useState('1');
+  const [editMaxGuests, setEditMaxGuests] = useState('2');
+  const [editAmenities, setEditAmenities] = useState('');
+  const [editImageUrls, setEditImageUrls] = useState('');
+  const [editSaving, setEditSaving] = useState(false);
+
+  const openEditModal = (p: (typeof mineP)[number]) => {
+    setEditTarget(p.id);
+    setEditAbout(p.about || '');
+    setEditPrice(String(p.rooms[0]?.base ?? 0));
+    setEditCleaning('0');
+    setEditBedrooms(String(p.rooms[0]?.beds?.length || 1));
+    setEditBathrooms(String(parseInt(p.rooms[0]?.bathrooms || '1', 10) || 1));
+    setEditMaxGuests(String(p.rooms[0]?.maxGuests ?? 2));
+    setEditAmenities(Object.values(p.facilities || {}).flat().join(', '));
+    setEditImageUrls((p.imageUrls || []).join('\n'));
+  };
 
   return (
     <HostLayout cur="host-listings">
@@ -841,15 +1037,46 @@ export function HostListingsPage() {
         </a>
       </div>
 
+      {myApps.length > 0 && (
+        <div className="bg-white border border-[#E2E8F0] rounded-[20px] p-4 space-y-2.5">
+          <div className="text-xs font-bold uppercase tracking-wider text-[#475569]">Submitted applications</div>
+          {myApps.map((app) => (
+            <div key={app.id} className="p-3 rounded-[12px] border border-[#E2E8F0] flex flex-wrap items-start justify-between gap-2 text-sm">
+              <div>
+                <div className="font-semibold">{String(app.data.name || app.hostName)}</div>
+                <div className="text-xs text-[#475569]">
+                  {app.id} · Submitted {app.submitted}
+                </div>
+                {app.reviewReason && (
+                  <div className="text-xs mt-1 text-[#92400E] bg-[#FEF3C7] px-2.5 py-1 rounded">
+                    Admin note: {app.reviewReason}
+                  </div>
+                )}
+              </div>
+              <span
+                className={`text-xs font-bold uppercase px-2.5 py-1 rounded-full ${
+                  app.status === 'approved' || app.status === 'reinstated'
+                    ? 'bg-[#DCFCE7] text-[#15803D]'
+                    : app.status === 'rejected' || app.status === 'denied' || app.status === 'suspended'
+                      ? 'bg-[#FCECEF] text-[#C41E3A]'
+                      : 'bg-[#FEF3C7] text-[#92400E]'
+                }`}
+              >
+                {app.status.replace('_', ' ')}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+
       <div className="space-y-4">
         {mineP.map((p) => {
           const rs = reviewScore(p, S);
           const checks = [
-            ['Main photo set', true],
-            ['Exterior photo tagged', p.id !== 'masaki-comfort-ii'],
+            ['Photos added', (p.imageUrls?.length || 0) > 0],
             ['Descriptions written', !!p.about],
             ['Policies complete', true],
-            ['Payout method linked', true],
+            ['Payout method linked', !!p.payout?.acct],
           ] as const;
           const score = Math.round((checks.filter((c) => c[1]).length / checks.length) * 100);
 
@@ -880,7 +1107,17 @@ export function HostListingsPage() {
                         ? `· Snoozed until ${fmtDate(p.reopen)}`
                         : '· Closed'}
                   </span>
+                  {p.approvalStatus && p.approvalStatus !== 'approved' && (
+                    <span className="text-[11px] font-bold uppercase px-2 py-0.5 rounded-full bg-[#FEF3C7] text-[#92400E]">
+                      {p.approvalStatus.replace('_', ' ')}
+                    </span>
+                  )}
                 </div>
+                {p.reviewReason && p.approvalStatus && p.approvalStatus !== 'approved' && (
+                  <div className="text-xs text-[#92400E] bg-[#FEF3C7] px-3 py-1.5 rounded-[8px]">
+                    Admin feedback: {p.reviewReason}
+                  </div>
+                )}
                 <div className="text-sm text-[#475569] tabular-nums">
                   {p.number} · {p.type} · {p.address}
                 </div>
@@ -899,6 +1136,13 @@ export function HostListingsPage() {
                   </a>
                   <button
                     type="button"
+                    onClick={() => openEditModal(p)}
+                    className="min-h-[34px] px-3.5 rounded-full border border-[#E2E8F0] text-xs font-semibold cursor-pointer"
+                  >
+                    Edit details & price
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => {
                       setRenameTarget(p.id);
                       setNewName(p.name);
@@ -915,6 +1159,10 @@ export function HostListingsPage() {
                     >
                       Schedule closure
                     </button>
+                  ) : p.approvalStatus && p.approvalStatus !== 'approved' ? (
+                    <span className="min-h-[34px] px-3.5 rounded-full bg-[#F1F5F9] text-[#64748B] text-xs font-semibold inline-flex items-center">
+                      Awaiting admin approval
+                    </span>
                   ) : (
                     <button
                       type="button"
@@ -994,7 +1242,7 @@ export function HostListingsPage() {
                 const target = d.properties.find((x) => x.id === targetId);
                 if (target) {
                   target.status = 'closed';
-                  audit(d, 'host:VSG', 'Closed listing', target.number);
+                  audit(d, `host:${S.me.userId || 'user'}`, 'Closed listing', target.number);
                 }
               });
               if (firebaseUser && targetId) {
@@ -1015,7 +1263,7 @@ export function HostListingsPage() {
                 if (target) {
                   target.status = 'snoozed';
                   target.reopen = reopenDate;
-                  audit(d, 'host:VSG', 'Snoozed listing', target.number);
+                  audit(d, `host:${S.me.userId || 'user'}`, 'Snoozed listing', target.number);
                 }
               });
               if (firebaseUser && targetId) {
@@ -1064,8 +1312,8 @@ export function HostListingsPage() {
                   kind: 'rename',
                   status: 'pending',
                   submitted: today,
-                  hostName: 'ValenSaga Investment Ltd',
-                  hostType: 'business',
+                  hostName: S.users.find((u) => u.id === S.me.userId)?.name || firebaseUser?.displayName || 'Host',
+                  hostType: 'individual',
                   data: { name: newName.trim(), from: prop.name, propertyId: prop.id },
                 });
               });
@@ -1078,13 +1326,190 @@ export function HostListingsPage() {
           </button>
         </div>
       </ModalSheet>
+
+      <ModalSheet open={!!editTarget} onClose={() => setEditTarget(null)} title="Edit listing details">
+        {(() => {
+          const prop = S.properties.find((x) => x.id === editTarget);
+          if (!prop) return null;
+          const nextAmenities = editAmenities.split(',').map((s) => s.trim()).filter(Boolean);
+          const origAmenities = Object.values(prop.facilities || {}).flat();
+          const nextImageUrls = editImageUrls.split('\n').map((s) => s.trim()).filter(Boolean);
+          const origImageUrls = prop.imageUrls || [];
+          const triggersReview =
+            editAbout.trim() !== (prop.about || '').trim() ||
+            Number(editBedrooms) !== (prop.rooms[0]?.beds?.length || 1) ||
+            Number(editBathrooms) !== (parseInt(prop.rooms[0]?.bathrooms || '1', 10) || 1) ||
+            Number(editMaxGuests) !== (prop.rooms[0]?.maxGuests ?? 2) ||
+            JSON.stringify(nextAmenities) !== JSON.stringify(origAmenities) ||
+            JSON.stringify(nextImageUrls) !== JSON.stringify(origImageUrls);
+          return (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setEditSaving(true);
+                try {
+                  const patch: Parameters<typeof updateHostPropertyStatus>[1] = {
+                    basePriceUSD: Math.max(1, Number(editPrice) || 1),
+                    cleaningFeeUSD: Math.max(0, Number(editCleaning) || 0),
+                  };
+                  if (triggersReview) {
+                    patch.about = editAbout.trim();
+                    patch.bedrooms = Math.max(1, Math.round(Number(editBedrooms) || 1));
+                    patch.bathrooms = Math.max(1, Math.round(Number(editBathrooms) || 1));
+                    patch.maxGuests = Math.max(1, Math.round(Number(editMaxGuests) || 1));
+                    patch.amenities = nextAmenities;
+                    patch.imageUrls = nextImageUrls;
+                  }
+                  if (firebaseUser) {
+                    await updateHostPropertyStatus(prop.id, patch);
+                  }
+                  updateState((d) => {
+                    const target = d.properties.find((x) => x.id === prop.id);
+                    if (!target) return;
+                    if (target.rooms[0]) {
+                      target.rooms[0].base = patch.basePriceUSD!;
+                      if (triggersReview) {
+                        target.rooms[0].bathrooms = String(patch.bathrooms!);
+                        target.rooms[0].maxGuests = patch.maxGuests!;
+                      }
+                    }
+                    if (triggersReview) {
+                      target.about = patch.about!;
+                      target.imageUrls = patch.imageUrls!;
+                      target.facilities = { Highlights: nextAmenities };
+                      target.approvalStatus = 'pending';
+                      target.status = 'closed';
+                    }
+                  });
+                  setEditTarget(null);
+                  toast(
+                    triggersReview
+                      ? 'Saved. Your listing is hidden and back in Pending review.'
+                      : 'Prices saved without requiring re-review.'
+                  );
+                } catch (err) {
+                  toast(err instanceof Error ? err.message : 'Could not save listing');
+                } finally {
+                  setEditSaving(false);
+                }
+              }}
+              className="space-y-3"
+            >
+              {triggersReview && (
+                <div className="p-3 rounded-[12px] bg-[#FEF3C7] border border-[#F59E0B] text-xs text-[#92400E]">
+                  <strong>Heads up:</strong> Saving changes to description, photos, amenities, bedrooms, bathrooms, or
+                  max guests will temporarily hide this listing from search and send it back to{' '}
+                  <strong>Pending review</strong> until an admin approves it again.
+                </div>
+              )}
+              <div className="grid grid-cols-2 gap-3">
+                <label className="flex flex-col gap-1">
+                  <span className="text-xs font-bold uppercase text-[#475569]">Base price (USD)</span>
+                  <input
+                    type="number"
+                    min={1}
+                    step="0.01"
+                    value={editPrice}
+                    onChange={(e) => setEditPrice(e.target.value)}
+                    className="min-h-[40px] px-3 rounded-[10px] border border-[#E2E8F0] text-sm"
+                  />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="text-xs font-bold uppercase text-[#475569]">Cleaning fee (USD)</span>
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    value={editCleaning}
+                    onChange={(e) => setEditCleaning(e.target.value)}
+                    className="min-h-[40px] px-3 rounded-[10px] border border-[#E2E8F0] text-sm"
+                  />
+                </label>
+              </div>
+              <div className="grid grid-cols-3 gap-3">
+                <label className="flex flex-col gap-1">
+                  <span className="text-xs font-bold uppercase text-[#475569]">Bedrooms</span>
+                  <input
+                    type="number"
+                    min={1}
+                    value={editBedrooms}
+                    onChange={(e) => setEditBedrooms(e.target.value)}
+                    className="min-h-[40px] px-3 rounded-[10px] border border-[#E2E8F0] text-sm"
+                  />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="text-xs font-bold uppercase text-[#475569]">Bathrooms</span>
+                  <input
+                    type="number"
+                    min={1}
+                    value={editBathrooms}
+                    onChange={(e) => setEditBathrooms(e.target.value)}
+                    className="min-h-[40px] px-3 rounded-[10px] border border-[#E2E8F0] text-sm"
+                  />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="text-xs font-bold uppercase text-[#475569]">Max guests</span>
+                  <input
+                    type="number"
+                    min={1}
+                    value={editMaxGuests}
+                    onChange={(e) => setEditMaxGuests(e.target.value)}
+                    className="min-h-[40px] px-3 rounded-[10px] border border-[#E2E8F0] text-sm"
+                  />
+                </label>
+              </div>
+              <label className="flex flex-col gap-1">
+                <span className="text-xs font-bold uppercase text-[#475569]">Description</span>
+                <textarea
+                  value={editAbout}
+                  onChange={(e) => setEditAbout(e.target.value)}
+                  className="min-h-[84px] p-3 rounded-[10px] border border-[#E2E8F0] text-sm"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="text-xs font-bold uppercase text-[#475569]">Amenities (comma separated)</span>
+                <input
+                  value={editAmenities}
+                  onChange={(e) => setEditAmenities(e.target.value)}
+                  className="min-h-[40px] px-3 rounded-[10px] border border-[#E2E8F0] text-sm"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="text-xs font-bold uppercase text-[#475569]">Image URLs (one per line)</span>
+                <textarea
+                  value={editImageUrls}
+                  onChange={(e) => setEditImageUrls(e.target.value)}
+                  placeholder="https://..."
+                  className="min-h-[72px] p-3 rounded-[10px] border border-[#E2E8F0] text-xs font-mono"
+                />
+              </label>
+              <div className="flex gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setEditTarget(null)}
+                  className="flex-1 min-h-[40px] rounded-full border border-[#E2E8F0] text-sm font-semibold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={editSaving}
+                  className="flex-1 min-h-[40px] rounded-full bg-[#0B1F3A] text-white text-sm font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  {editSaving ? 'Saving…' : triggersReview ? 'Save & send for review' : 'Save prices'}
+                </button>
+              </div>
+            </form>
+          );
+        })()}
+      </ModalSheet>
     </HostLayout>
   );
 }
 
 export function HostInboxPage() {
   const { S, today, updateState } = useApp();
-  const mineP = S.properties.filter((p) => p.hostId === 'h-vsg');
+  const mineP = S.properties.filter((p) => Boolean(S.me.userId) && p.hostId === S.me.userId);
   const threads = S.threads.filter((t) => mineP.some((p) => p.id === t.propertyId));
   const [tab, setTab] = useState<'res' | 'cs' | 'plat'>('res');
   const [selectedId, setSelectedId] = useState<string>('');
@@ -1094,7 +1519,7 @@ export function HostInboxPage() {
   const booking = cur && S.bookings.find((x) => x.ref === cur.ref);
   const SAVED = [
     'Karibu! Check-in is from 14:00; the caretaker will meet you with the keys.',
-    'Your StayPass QR opens the door — show it at reception.',
+    'Please bring your booking reference and ID at check-in.',
     'Free parking is available in the compound.',
   ];
 
@@ -1317,7 +1742,7 @@ export function HostInboxPage() {
 
 export function HostReviewsPage() {
   const { S, today, updateState, toast } = useApp();
-  const mineP = S.properties.filter((p) => p.hostId === 'h-vsg');
+  const mineP = S.properties.filter((p) => Boolean(S.me.userId) && p.hostId === S.me.userId);
   const ids = mineP.map((p) => p.id);
   const rs = S.reviews.filter((r) => ids.includes(r.propertyId)).sort((a, b) => b.date.localeCompare(a.date));
   const avg = rs.length ? rs.reduce((s, r) => s + r.score, 0) / rs.length : 0;
@@ -1474,8 +1899,8 @@ export function HostReviewsPage() {
                       kind: 'review',
                       status: 'pending',
                       submitted: today,
-                      hostName: 'ValenSaga Investment Ltd',
-                      hostType: 'business',
+                      hostName: S.users.find((u) => u.id === S.me.userId)?.name || 'Host',
+                      hostType: 'individual',
                       data: { name: `Reported review · ${r.ref}`, idx },
                     });
                   });
@@ -1495,13 +1920,16 @@ export function HostReviewsPage() {
 }
 
 export function HostPayoutsPage() {
-  const { S, today, updateState, toast } = useApp();
+  const { S } = useApp();
   const [invOpen, setInvOpen] = useState(false);
 
-  const mineP = S.properties.filter((p) => p.hostId === 'h-vsg');
+  const mineP = S.properties.filter((p) => Boolean(S.me.userId) && p.hostId === S.me.userId);
   const mineB = S.bookings.filter((b) => mineP.some((p) => p.id === b.propertyId));
-  const held = mineB.filter((b) => b.status === 'confirmed' && b.payment.escrow === 'held');
+  const held = mineB.filter((b) => b.status !== 'cancelled' && b.payment.escrow === 'held');
   const paid = S.payouts.filter((po) => mineP.some((p) => p.id === po.propertyId));
+  const paidGrossTZS = held.reduce((s, b) => s + b.totalTZS, 0);
+  const paidCommTZS = held.reduce((s, b) => s + b.commissionTZS, 0);
+  const totalNights = held.reduce((s, b) => s + nightsBetween(b.checkIn, b.checkOut).length, 0);
 
   return (
     <HostLayout cur="host-payouts">
@@ -1511,7 +1939,7 @@ export function HostPayoutsPage() {
         {[
           ['Properties', String(mineP.length)],
           ['Open / bookable', String(mineP.filter((p) => p.status === 'open').length)],
-          ['In escrow', fmtTZS(held.reduce((s, b) => s + b.hostNetTZS, 0))],
+          ['Awaiting payout', fmtTZS(held.reduce((s, b) => s + b.hostNetTZS, 0))],
           ['Paid out', fmtTZS(paid.reduce((s, po) => s + po.netTZS, 0))],
         ].map(([label, val]) => (
           <div key={label} className="bg-white border border-[#E2E8F0] rounded-[20px] p-4">
@@ -1533,25 +1961,33 @@ export function HostPayoutsPage() {
             </tr>
           </thead>
           <tbody>
-            {mineP.map((p) => (
-              <tr key={p.id} className="border-b border-[#F1F5F9] last:border-b-0">
-                <td className="p-3.5">
-                  <b>{p.name}</b>
-                  <div className="text-xs text-[#475569] tabular-nums">
-                    {p.number} · {p.status === 'open' ? 'Open' : 'Closed'}
-                  </div>
+            {mineP.length > 0 ? (
+              mineP.map((p) => (
+                <tr key={p.id} className="border-b border-[#F1F5F9] last:border-b-0">
+                  <td className="p-3.5">
+                    <b>{p.name}</b>
+                    <div className="text-xs text-[#475569] tabular-nums">
+                      {p.number} · {p.status === 'open' ? 'Open' : 'Closed'}
+                    </div>
+                  </td>
+                  <td className="p-3.5">Manual payment verification</td>
+                  <td className="p-3.5">{p.payout?.method || 'Not set'}</td>
+                  <td className="p-3.5">After payment confirmation</td>
+                  <td className="p-3.5 tabular-nums">{p.payout?.acct || 'Not configured'}</td>
+                </tr>
+              ))
+            ) : (
+              <tr>
+                <td colSpan={5} className="p-6 text-center text-[#475569]">
+                  No properties linked to your account yet.
                 </td>
-                <td className="p-3.5">ShortStay collects in nTZS</td>
-                <td className="p-3.5">{p.payout?.method || 'nTZS wallet'}</td>
-                <td className="p-3.5">At check-in</td>
-                <td className="p-3.5 tabular-nums">{p.payout?.acct || 'VSG nTZS wallet ••• 4417'}</td>
               </tr>
-            ))}
+            )}
           </tbody>
         </table>
       </div>
 
-      <h3 className="font-display text-xl font-semibold">Upcoming (held in escrow)</h3>
+      <h3 className="font-display text-xl font-semibold">Confirmed paid bookings (awaiting payout)</h3>
       <div className="bg-white border border-[#E2E8F0] rounded-[24px] overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
@@ -1562,7 +1998,7 @@ export function HostPayoutsPage() {
               <th className="p-3.5 text-right">Gross</th>
               <th className="p-3.5 text-right">Commission</th>
               <th className="p-3.5 text-right">You receive</th>
-              <th className="p-3.5"></th>
+              <th className="p-3.5">Status</th>
             </tr>
           </thead>
           <tbody>
@@ -1575,30 +2011,13 @@ export function HostPayoutsPage() {
                   <td className="p-3.5 text-right tabular-nums">{fmtTZS(b.totalTZS)}</td>
                   <td className="p-3.5 text-right tabular-nums">{fmtTZS(b.commissionTZS)}</td>
                   <td className="p-3.5 text-right font-bold tabular-nums">{fmtTZS(b.hostNetTZS)}</td>
-                  <td className="p-3.5">
-                    {b.checkIn <= today && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          let msg = '';
-                          updateState((d) => {
-                            const po = releasePayout(d, b.ref, 'check-in');
-                            if (po) msg = `Checked in. ${fmtTZS(po.netTZS)} released to ${po.method}`;
-                          });
-                          if (msg) toast(msg);
-                        }}
-                        className="min-h-[34px] px-3 rounded-full bg-[#FDE8EB] text-[#D90429] text-xs font-semibold cursor-pointer"
-                      >
-                        Check in → release
-                      </button>
-                    )}
-                  </td>
+                  <td className="p-3.5 text-xs text-[#475569]">Reviewed by admin</td>
                 </tr>
               ))
             ) : (
               <tr>
                 <td colSpan={7} className="p-6 text-center text-[#475569]">
-                  Nothing in escrow.
+                  No confirmed paid bookings awaiting payout. Unpaid booking requests do not appear here.
                 </td>
               </tr>
             )}
@@ -1619,41 +2038,49 @@ export function HostPayoutsPage() {
             </tr>
           </thead>
           <tbody>
-            {paid.map((po) => (
-              <tr key={po.id} className="border-b border-[#F1F5F9] last:border-b-0">
-                <td className="p-3.5 tabular-nums">{po.id}</td>
-                <td className="p-3.5 tabular-nums">{po.ref}</td>
-                <td className="p-3.5">{po.method}</td>
-                <td className="p-3.5">{new Date(po.at).toLocaleDateString('en-GB')}</td>
-                <td className="p-3.5 text-right font-bold tabular-nums">{fmtTZS(po.netTZS)}</td>
+            {paid.length > 0 ? (
+              paid.map((po) => (
+                <tr key={po.id} className="border-b border-[#F1F5F9] last:border-b-0">
+                  <td className="p-3.5 tabular-nums">{po.id}</td>
+                  <td className="p-3.5 tabular-nums">{po.ref}</td>
+                  <td className="p-3.5">{po.method}</td>
+                  <td className="p-3.5">{new Date(po.at).toLocaleDateString('en-GB')}</td>
+                  <td className="p-3.5 text-right font-bold tabular-nums">{fmtTZS(po.netTZS)}</td>
+                </tr>
+              ))
+            ) : (
+              <tr>
+                <td colSpan={5} className="p-6 text-center text-[#475569]">
+                  No payouts recorded yet.
+                </td>
               </tr>
-            ))}
+            )}
           </tbody>
         </table>
       </div>
 
       <div className="bg-white border border-[#E2E8F0] rounded-[18px] p-4 text-sm flex items-center gap-2">
         <BookOpen className="w-4 h-4 text-[#475569]" />
-        <span>Monthly statement and commission invoice ({S.config.commissionPct}%) are issued on the 1st.</span>
+        <span>Statement reflects verified paid bookings ({S.config.commissionPct}% commission).</span>
         <button type="button" onClick={() => setInvOpen(true)} className="text-[#D90429] font-semibold cursor-pointer">
-          View November invoice
+          View summary
         </button>
       </div>
 
-      <ModalSheet open={invOpen} onClose={() => setInvOpen(false)} title="Commission invoice · November 2026">
+      <ModalSheet open={invOpen} onClose={() => setInvOpen(false)} title="Paid bookings summary">
         <table className="w-full text-sm mb-4">
           <tbody>
             <tr className="border-b border-[#E2E8F0]">
-              <td className="py-2.5">Stays completed</td>
-              <td className="py-2.5 text-right tabular-nums">15 room nights</td>
+              <td className="py-2.5">Room nights</td>
+              <td className="py-2.5 text-right tabular-nums">{totalNights}</td>
             </tr>
             <tr className="border-b border-[#E2E8F0]">
-              <td className="py-2.5">Gross guest payments</td>
-              <td className="py-2.5 text-right tabular-nums">{fmtTZS(3021400)}</td>
+              <td className="py-2.5">Confirmed guest payments</td>
+              <td className="py-2.5 text-right tabular-nums">{fmtTZS(paidGrossTZS)}</td>
             </tr>
             <tr className="border-b border-[#E2E8F0]">
               <td className="py-2.5">Commission ({S.config.commissionPct}%)</td>
-              <td className="py-2.5 text-right tabular-nums">{fmtTZS((3021400 * S.config.commissionPct) / 100)}</td>
+              <td className="py-2.5 text-right tabular-nums">{fmtTZS(paidCommTZS)}</td>
             </tr>
             <tr>
               <td className="py-2.5">Status</td>
@@ -1675,7 +2102,7 @@ export function HostPayoutsPage() {
 
 export function HostInsightsPage() {
   const { S, today } = useApp();
-  const mineP = S.properties.filter((p) => p.hostId === 'h-vsg');
+  const mineP = S.properties.filter((p) => Boolean(S.me.userId) && p.hostId === S.me.userId);
   const days = Array.from({ length: 30 }, (_, i) => addDays(today, i));
 
   const rows = mineP.map((p) => {
@@ -1699,48 +2126,43 @@ export function HostInsightsPage() {
       <div>
         <h1 className="font-display text-3xl font-bold">Insights</h1>
         <p className="text-sm text-[#475569]">
-          Next 30 days occupancy and booked revenue, compared with the area (sample benchmark 58%).
+          Next 30 days occupancy and confirmed revenue from your active listings.
         </p>
       </div>
 
       <div className="bg-white border border-[#E2E8F0] rounded-[24px] p-6 space-y-4">
-        {rows.map((r) => (
-          <div key={r.p.id} className="space-y-1.5">
-            <div className="flex justify-between text-sm">
-              <b>{r.p.name}</b>
-              <span className="tabular-nums">
-                {Math.round(r.occ * 100)}% · ADR {fmtTZS(r.adr)}
-              </span>
+        {rows.length > 0 ? (
+          rows.map((r) => (
+            <div key={r.p.id} className="space-y-1.5">
+              <div className="flex justify-between text-sm">
+                <b>{r.p.name}</b>
+                <span className="tabular-nums">
+                  {Math.round(r.occ * 100)}% · ADR {fmtTZS(r.adr)}
+                </span>
+              </div>
+              <div className="relative h-3 bg-[#F1F5F9] rounded-full overflow-hidden">
+                <div className="h-full bg-[#020618] rounded-full" style={{ width: `${r.occ * 100}%` }} />
+              </div>
             </div>
-            <div className="relative h-3 bg-[#F1F5F9] rounded-full overflow-hidden">
-              <div className="h-full bg-[#020618] rounded-full" style={{ width: `${r.occ * 100}%` }} />
-              <span
-                className="absolute top-0 bottom-0 border-l-2 border-dashed border-[#D90429]"
-                style={{ left: '58%' }}
-                title="Area benchmark 58%"
-              />
-            </div>
-          </div>
-        ))}
-        <div className="text-xs text-[#475569] flex items-center gap-1.5 pt-1">
-          <Flag className="w-3.5 h-3.5 text-[#D90429]" />
-          <span>Red dashed line = area benchmark (58%).</span>
-        </div>
+          ))
+        ) : (
+          <p className="text-sm text-[#475569]">No property insights available yet.</p>
+        )}
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         {[
           [
-            'Suggested action',
-            'Masaki Comfort II has a gap next weekend — a 15% weekend deal would feed the homepage “Deals for the weekend” row.',
+            'Listing quality',
+            'Keep descriptions, photos, and amenities accurate. Edits to those fields are reviewed before going live.',
           ],
           [
-            'Conversion',
-            'Listings with 10+ tagged photos convert about a third better; add the exterior photo.',
+            'Photos',
+            'Clear photos of every room help guests decide faster when browsing listings.',
           ],
           [
-            'Demand',
-            'Searches for Dar es Salaam stays of 7+ nights are rising — keep the weekly rate on.',
+            'Pricing',
+            'You can update base prices and calendar availability at any time without triggering re-review.',
           ],
         ].map(([title, desc]) => (
           <div key={title} className="bg-white border border-[#E2E8F0] rounded-[20px] p-5 space-y-1.5">

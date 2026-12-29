@@ -10,29 +10,119 @@ import {
   type User as FirebaseUser,
 } from 'firebase/auth';
 import * as E from '../lib/engine';
-import { auth, googleProvider } from '../lib/firebase';
+import { auth, googleProvider, isSuperAdminEmail } from '../lib/firebase';
 import {
   ensureUserProfileDocs,
   fetchAdminApplications,
   fetchAllAvailability,
   fetchAllPropertiesAdmin,
   fetchAllReviewsAdmin,
+  fetchAllUsersAdmin,
+  fetchMyApplications,
   fetchMyProperties,
   fetchOnboardingDraftFromFirestore,
   fetchPublicProperties,
   fetchPublishedReviews,
   subscribeAllBookingsAdmin,
   subscribeAllMessagesAdmin,
+  subscribeAuditLogsAdmin,
+  subscribeComplaintsAdmin,
+  subscribeMyComplaints,
+  subscribeMyRefunds,
+  subscribePayoutsAdmin,
+  subscribeRefundsAdmin,
   subscribeUserBookings,
   updateUserPublicFields,
   type FirestoreMessage,
   type UserProfileBundle,
 } from '../lib/firestoreSync';
 import { seed } from '../lib/seed';
-import type { AppState, CheckoutState, Lang, SearchQuery } from '../types/shortstay';
+import type {
+  AppState,
+  AuditLogEntry,
+  CheckoutState,
+  Complaint,
+  HostPayoutRecord,
+  Lang,
+  RefundRequest,
+  SearchQuery,
+  UserRecord,
+} from '../types/shortstay';
 import { createBlankDraft } from '../pages/OnboardingPages';
 
-const STORAGE_KEY = 'shortstay-demo-v2';
+const PREFS_KEY = 'shortstay-prefs-v1';
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+interface StoredPrefs {
+  currency?: string;
+  lang?: Lang;
+  checkIn?: string;
+  checkOut?: string;
+  wishlist?: string[];
+}
+
+function purgeLegacyDemoStorage(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const toRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && (k === 'shortstay-demo-v2' || k.startsWith('shortstay-demo'))) {
+        toRemove.push(k);
+      }
+    }
+    for (const k of toRemove) {
+      localStorage.removeItem(k);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+// Run immediately on module load, before any React state is initialized.
+purgeLegacyDemoStorage();
+
+function loadPrefs(today: string): StoredPrefs {
+  try {
+    const raw = localStorage.getItem(PREFS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object') return {};
+    const obj = parsed as Record<string, unknown>;
+    const prefs: StoredPrefs = {};
+    if (typeof obj.currency === 'string' && obj.currency.trim().length >= 3 && obj.currency.trim().length <= 6) {
+      prefs.currency = obj.currency.trim().toUpperCase();
+    }
+    if (obj.lang === 'en' || obj.lang === 'sw') {
+      prefs.lang = obj.lang;
+    }
+    if (
+      typeof obj.checkIn === 'string' &&
+      typeof obj.checkOut === 'string' &&
+      ISO_DATE_RE.test(obj.checkIn) &&
+      ISO_DATE_RE.test(obj.checkOut) &&
+      obj.checkIn >= today &&
+      obj.checkOut > obj.checkIn
+    ) {
+      prefs.checkIn = obj.checkIn;
+      prefs.checkOut = obj.checkOut;
+    }
+    if (Array.isArray(obj.wishlist)) {
+      prefs.wishlist = obj.wishlist.filter((id): id is string => typeof id === 'string').slice(0, 50);
+    }
+    return prefs;
+  } catch {
+    return {};
+  }
+}
+
+function savePrefs(prefs: StoredPrefs): void {
+  try {
+    localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+  } catch {
+    // ignore quota errors
+  }
+}
 
 export type Zone = 'guest' | 'host' | 'admin';
 export type AuthIntent = 'list-property' | null;
@@ -64,6 +154,11 @@ export function parseLocation(): RouteState {
     if (sub === 'reservations' || sub === 'bookings') return { name: 'admin-reservations', param: '' };
     if (sub === 'calendar' || sub === 'rates') return { name: 'admin-calendar', param: '' };
     if (sub === 'properties' || sub === 'listings') return { name: 'admin-properties', param: '' };
+    if (sub === 'complaints') return { name: 'admin-complaints', param: '' };
+    if (sub === 'refunds') return { name: 'admin-refunds', param: '' };
+    if (sub === 'payouts') return { name: 'admin-payouts', param: '' };
+    if (sub === 'users') return { name: 'admin-users', param: '' };
+    if (sub === 'audit') return { name: 'admin-audit', param: '' };
     if (sub === 'inbox' || sub === 'messages') return { name: 'admin-inbox', param: '' };
     if (sub === 'reviews') return { name: 'admin-reviews', param: '' };
     return { name: 'admin', param: '' };
@@ -108,9 +203,19 @@ interface AppContextValue {
   firebaseUser: FirebaseUser | null;
   authReady: boolean;
   isFirebaseAdmin: boolean;
+  isSuperAdminSignedIn: boolean;
   adminMessages: FirestoreMessage[];
+  adminComplaints: Complaint[];
+  adminRefunds: RefundRequest[];
+  adminPayouts: HostPayoutRecord[];
+  adminAuditLogs: AuditLogEntry[];
+  adminUsers: UserRecord[];
+  myComplaints: Complaint[];
+  myRefunds: RefundRequest[];
   adminLoading: boolean;
   refreshAdminData: () => Promise<void>;
+  sendAdminVerificationEmail: () => Promise<void>;
+  reloadFirebaseUser: () => Promise<boolean>;
   signInWithGoogle: (opts?: GoogleSignInOptions) => Promise<UserProfileBundle>;
   signInWithEmail: (email: string, password: string) => Promise<UserProfileBundle>;
   registerWithEmail: (
@@ -135,17 +240,13 @@ interface AppContextValue {
 const AppContext = createContext<AppContextValue | null>(null);
 
 function loadInitialState(today: string): AppState {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as AppState;
-      if (parsed && parsed.seededFor === today) return parsed;
-    }
-  } catch {
-    // ignore storage errors
-  }
+  purgeLegacyDemoStorage();
+  const prefs = loadPrefs(today);
   const s = seed(today);
   s.seededFor = today;
+  if (prefs.currency) s.me.currency = prefs.currency;
+  if (prefs.lang) s.me.lang = prefs.lang;
+  if (prefs.wishlist) s.wishlist = prefs.wishlist;
   return s;
 }
 
@@ -153,18 +254,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [today] = useState(() => E.localToday());
   const [S, setS] = useState<AppState>(() => loadInitialState(today));
   const [route, setRoute] = useState<RouteState>(() => parseLocation());
-  const [q, setQ] = useState<SearchQuery>(() => ({
-    dest: 'Dar es Salaam',
-    checkIn: E.addDays(today, 7),
-    checkOut: E.addDays(today, 10),
-    adults: 2,
-    children: [],
-    rooms: 1,
-    entire: false,
-    work: false,
-  }));
+  const [q, setQ] = useState<SearchQuery>(() => {
+    const prefs = loadPrefs(today);
+    return {
+      dest: 'Dar es Salaam',
+      checkIn: prefs.checkIn || E.addDays(today, 7),
+      checkOut: prefs.checkOut || E.addDays(today, 10),
+      adults: 2,
+      children: [],
+      rooms: 1,
+      entire: false,
+      work: false,
+    };
+  });
   const [co, setCo] = useState<CheckoutState | null>(null);
-  const [hostProperty, setHostProperty] = useState('masaki-comfort-ii');
+  const [hostProperty, setHostProperty] = useState('masaki-comfort-apartments');
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [guestModalOpen, setGuestModalOpen] = useState(false);
   const [currencyModalOpen, setCurrencyModalOpen] = useState(false);
@@ -173,27 +277,36 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [authReady, setAuthReady] = useState(false);
   const [isFirebaseAdmin, setIsFirebaseAdmin] = useState(false);
   const [adminMessages, setAdminMessages] = useState<FirestoreMessage[]>([]);
+  const [adminComplaints, setAdminComplaints] = useState<Complaint[]>([]);
+  const [adminRefunds, setAdminRefunds] = useState<RefundRequest[]>([]);
+  const [adminPayouts, setAdminPayouts] = useState<HostPayoutRecord[]>([]);
+  const [adminAuditLogs, setAdminAuditLogs] = useState<AuditLogEntry[]>([]);
+  const [adminUsers, setAdminUsers] = useState<UserRecord[]>([]);
+  const [myComplaints, setMyComplaints] = useState<Complaint[]>([]);
+  const [myRefunds, setMyRefunds] = useState<RefundRequest[]>([]);
   const [adminLoading, setAdminLoading] = useState(false);
+  const [tokenRefreshTick, setTokenRefreshTick] = useState(0);
   const [fatalError, setFatalError] = useState<Error | null>(null);
 
   if (fatalError) {
     throw fatalError;
   }
 
-  const persist = (next: AppState) => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // ignore quota errors
-    }
-  };
+  useEffect(() => {
+    savePrefs({
+      currency: S.me.currency,
+      lang: S.me.lang,
+      checkIn: q.checkIn,
+      checkOut: q.checkOut,
+      wishlist: S.wishlist.slice(0, 50),
+    });
+  }, [S.me.currency, S.me.lang, S.wishlist, q.checkIn, q.checkOut]);
 
   const updateState = useCallback((updater: (draft: AppState) => void) => {
     setS((prev) => {
       const copy = structuredClone(prev);
       E.releaseExpiredHolds(copy);
       updater(copy);
-      persist(copy);
       return copy;
     });
   }, []);
@@ -227,7 +340,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const copy = structuredClone(prev);
         const released = E.releaseExpiredHolds(copy);
         if (released > 0) {
-          persist(copy);
           return copy;
         }
         return prev;
@@ -247,31 +359,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           fetchAllAvailability(),
         ]);
         if (!active) return;
-        if (
-          remoteProps.length > 0 ||
-          remoteReviews.length > 0 ||
-          Object.keys(remoteAvail).length > 0
-        ) {
-          updateState((draft) => {
-            for (const rp of remoteProps) {
-              const idx = draft.properties.findIndex((x) => x.id === rp.id);
-              if (idx >= 0) {
-                draft.properties[idx] = { ...draft.properties[idx], ...rp };
-              } else {
-                draft.properties.push(rp);
-              }
-            }
-            for (const rr of remoteReviews) {
-              const rIdx = draft.reviews.findIndex((x) => x.ref === rr.ref);
-              if (rIdx >= 0) {
-                draft.reviews[rIdx] = { ...draft.reviews[rIdx], ...rr };
-              } else {
-                draft.reviews.push(rr);
-              }
-            }
-            draft.availability = { ...draft.availability, ...remoteAvail };
-          });
-        }
+        updateState((draft) => {
+          const propMap = new Map(draft.properties.map((p) => [p.id, p]));
+          for (const rp of remoteProps) propMap.set(rp.id, rp);
+          draft.properties = Array.from(propMap.values());
+
+          const revMap = new Map(draft.reviews.map((r) => [r.ref, r]));
+          for (const rr of remoteReviews) revMap.set(rr.ref, rr);
+          draft.reviews = Array.from(revMap.values());
+
+          draft.availability = { ...draft.availability, ...remoteAvail };
+        });
       } catch (err) {
         if (active && err instanceof Error) {
           setFatalError(err);
@@ -287,38 +385,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (!isFirebaseAdmin || !firebaseUser) return;
     setAdminLoading(true);
     try {
-      const [allProps, allReviews, allAvail, allApps] = await Promise.all([
+      const [allProps, allReviews, allAvail, allApps, allUsers] = await Promise.all([
         fetchAllPropertiesAdmin(),
         fetchAllReviewsAdmin(today),
         fetchAllAvailability(),
         fetchAdminApplications(today),
+        fetchAllUsersAdmin(),
       ]);
+      setAdminUsers(allUsers);
       updateState((draft) => {
-        for (const rp of allProps) {
-          const idx = draft.properties.findIndex((x) => x.id === rp.id);
-          if (idx >= 0) {
-            draft.properties[idx] = { ...draft.properties[idx], ...rp };
-          } else {
-            draft.properties.push(rp);
-          }
-        }
-        for (const rr of allReviews) {
-          const rIdx = draft.reviews.findIndex((x) => x.ref === rr.ref);
-          if (rIdx >= 0) {
-            draft.reviews[rIdx] = { ...draft.reviews[rIdx], ...rr };
-          } else {
-            draft.reviews.push(rr);
-          }
-        }
-        draft.availability = { ...draft.availability, ...allAvail };
-        for (const app of allApps) {
-          const aIdx = draft.applications.findIndex((x) => x.id === app.id);
-          if (aIdx >= 0) {
-            draft.applications[aIdx] = { ...draft.applications[aIdx], ...app };
-          } else {
-            draft.applications.unshift(app);
-          }
-        }
+        draft.properties = allProps;
+        draft.reviews = allReviews;
+        draft.availability = allAvail;
+        draft.applications = allApps;
       });
     } catch (err) {
       if (err instanceof Error) setFatalError(err);
@@ -332,30 +411,53 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     let bookingsUnsub: (() => void) | null = null;
     let adminBookingsUnsub: (() => void) | null = null;
     let adminMessagesUnsub: (() => void) | null = null;
+    let adminComplaintsUnsub: (() => void) | null = null;
+    let adminRefundsUnsub: (() => void) | null = null;
+    let adminPayoutsUnsub: (() => void) | null = null;
+    let adminAuditUnsub: (() => void) | null = null;
+    let myGuestComplaintsUnsub: (() => void) | null = null;
+    let myHostComplaintsUnsub: (() => void) | null = null;
+    let myRefundsUnsub: (() => void) | null = null;
     let active = true;
 
+    const cleanupSubs = () => {
+      if (bookingsUnsub) { bookingsUnsub(); bookingsUnsub = null; }
+      if (adminBookingsUnsub) { adminBookingsUnsub(); adminBookingsUnsub = null; }
+      if (adminMessagesUnsub) { adminMessagesUnsub(); adminMessagesUnsub = null; }
+      if (adminComplaintsUnsub) { adminComplaintsUnsub(); adminComplaintsUnsub = null; }
+      if (adminRefundsUnsub) { adminRefundsUnsub(); adminRefundsUnsub = null; }
+      if (adminPayoutsUnsub) { adminPayoutsUnsub(); adminPayoutsUnsub = null; }
+      if (adminAuditUnsub) { adminAuditUnsub(); adminAuditUnsub = null; }
+      if (myGuestComplaintsUnsub) { myGuestComplaintsUnsub(); myGuestComplaintsUnsub = null; }
+      if (myHostComplaintsUnsub) { myHostComplaintsUnsub(); myHostComplaintsUnsub = null; }
+      if (myRefundsUnsub) { myRefundsUnsub(); myRefundsUnsub = null; }
+    };
+
     const authUnsub = onAuthStateChanged(auth, async (fbUser) => {
-      if (bookingsUnsub) {
-        bookingsUnsub();
-        bookingsUnsub = null;
-      }
-      if (adminBookingsUnsub) {
-        adminBookingsUnsub();
-        adminBookingsUnsub = null;
-      }
-      if (adminMessagesUnsub) {
-        adminMessagesUnsub();
-        adminMessagesUnsub = null;
-      }
+      cleanupSubs();
       setFirebaseUser(fbUser);
       setAuthReady(true);
 
       if (!fbUser) {
         setIsFirebaseAdmin(false);
         setAdminMessages([]);
+        setAdminComplaints([]);
+        setAdminRefunds([]);
+        setAdminPayouts([]);
+        setAdminAuditLogs([]);
+        setAdminUsers([]);
+        setMyComplaints([]);
+        setMyRefunds([]);
         updateState((draft) => {
           draft.me.signedIn = false;
           draft.me.hostActivated = false;
+          draft.me.userId = '';
+          draft.bookings = [];
+          draft.applications = [];
+          draft.users = [];
+          draft.threads = [];
+          draft.payouts = [];
+          draft.audit = [];
         });
         return;
       }
@@ -365,14 +467,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (!active) return;
         setIsFirebaseAdmin(profile.isAdmin);
 
-        const [myProps, savedDraft, adminApps, adminProps, adminReviews] = await Promise.all([
-          fetchMyProperties(fbUser.uid),
-          fetchOnboardingDraftFromFirestore(fbUser.uid),
-          profile.isAdmin ? fetchAdminApplications(today) : Promise.resolve([]),
-          profile.isAdmin ? fetchAllPropertiesAdmin() : Promise.resolve([]),
-          profile.isAdmin ? fetchAllReviewsAdmin(today) : Promise.resolve([]),
-        ]);
+        const [myProps, savedDraft, myApps, adminApps, adminProps, adminReviews, fetchedUsers] =
+          await Promise.all([
+            fetchMyProperties(fbUser.uid),
+            fetchOnboardingDraftFromFirestore(fbUser.uid),
+            fetchMyApplications(fbUser.uid, today),
+            profile.isAdmin ? fetchAdminApplications(today) : Promise.resolve([]),
+            profile.isAdmin ? fetchAllPropertiesAdmin() : Promise.resolve([]),
+            profile.isAdmin ? fetchAllReviewsAdmin(today) : Promise.resolve([]),
+            profile.isAdmin ? fetchAllUsersAdmin() : Promise.resolve([]),
+          ]);
         if (!active) return;
+        if (profile.isAdmin) {
+          setAdminUsers(fetchedUsers);
+        } else {
+          setAdminUsers([]);
+        }
 
         updateState((draft) => {
           draft.me.signedIn = true;
@@ -391,6 +501,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             email: profile.email,
             phone: profile.phone || '+255 700 000 000',
             role: profile.role,
+            hostActivated: profile.hostActivated,
+            suspended: profile.suspended,
+            suspendedReason: profile.suspendedReason,
           };
           if (existingIdx >= 0) {
             draft.users[existingIdx] = { ...draft.users[existingIdx], ...userRec };
@@ -398,22 +511,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             draft.users.push(userRec);
           }
 
-          for (const mp of [...myProps, ...adminProps]) {
-            const pIdx = draft.properties.findIndex((x) => x.id === mp.id);
-            if (pIdx >= 0) {
-              draft.properties[pIdx] = { ...draft.properties[pIdx], ...mp };
-            } else {
-              draft.properties.push(mp);
-            }
-          }
-
-          for (const rr of adminReviews) {
-            const rIdx = draft.reviews.findIndex((x) => x.ref === rr.ref);
-            if (rIdx >= 0) {
-              draft.reviews[rIdx] = { ...draft.reviews[rIdx], ...rr };
-            } else {
-              draft.reviews.push(rr);
-            }
+          if (profile.isAdmin) {
+            draft.properties = adminProps;
+            draft.reviews = adminReviews;
+            draft.applications = adminApps;
+          } else {
+            const propMap = new Map(draft.properties.map((p) => [p.id, p]));
+            for (const mp of myProps) propMap.set(mp.id, mp);
+            draft.properties = Array.from(propMap.values());
+            draft.applications = myApps;
           }
 
           if (savedDraft) {
@@ -424,48 +530,68 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             if (savedDraft.propertyName) draft.draft.name = savedDraft.propertyName;
             if (savedDraft.priceUSD !== undefined) draft.draft.price = savedDraft.priceUSD;
           }
-
-          for (const app of adminApps) {
-            const aIdx = draft.applications.findIndex((x) => x.id === app.id);
-            if (aIdx >= 0) {
-              draft.applications[aIdx] = { ...draft.applications[aIdx], ...app };
-            } else {
-              draft.applications.unshift(app);
-            }
-          }
         });
 
-        bookingsUnsub = subscribeUserBookings(fbUser.uid, (remoteBookings) => {
-          if (!active) return;
-          updateState((draft) => {
-            for (const rb of remoteBookings) {
-              const idx = draft.bookings.findIndex((b) => b.ref === rb.ref);
-              if (idx >= 0) {
-                draft.bookings[idx] = { ...draft.bookings[idx], ...rb };
-              } else {
-                draft.bookings.unshift(rb);
-              }
-            }
+        if (!profile.isAdmin) {
+          bookingsUnsub = subscribeUserBookings(fbUser.uid, (remoteBookings) => {
+            if (!active) return;
+            updateState((draft) => {
+              draft.bookings = remoteBookings;
+            });
           });
+        }
+
+        let guestCmpCache: Complaint[] = [];
+        let hostCmpCache: Complaint[] = [];
+        const mergeMyComplaints = () => {
+          const map = new Map<string, Complaint>();
+          for (const c of [...guestCmpCache, ...hostCmpCache]) map.set(c.id, c);
+          setMyComplaints(Array.from(map.values()).sort((a, b) => b.createdAtMs - a.createdAtMs));
+        };
+
+        myGuestComplaintsUnsub = subscribeMyComplaints(fbUser.uid, 'guestUid', today, (items) => {
+          if (!active) return;
+          guestCmpCache = items;
+          mergeMyComplaints();
+        });
+        if (profile.hostActivated) {
+          myHostComplaintsUnsub = subscribeMyComplaints(fbUser.uid, 'hostUid', today, (items) => {
+            if (!active) return;
+            hostCmpCache = items;
+            mergeMyComplaints();
+          });
+        }
+        myRefundsUnsub = subscribeMyRefunds(fbUser.uid, (items) => {
+          if (!active) return;
+          setMyRefunds(items);
         });
 
         if (profile.isAdmin) {
           adminBookingsUnsub = subscribeAllBookingsAdmin((allBookings) => {
             if (!active) return;
             updateState((draft) => {
-              for (const rb of allBookings) {
-                const idx = draft.bookings.findIndex((b) => b.ref === rb.ref);
-                if (idx >= 0) {
-                  draft.bookings[idx] = { ...draft.bookings[idx], ...rb };
-                } else {
-                  draft.bookings.unshift(rb);
-                }
-              }
+              draft.bookings = allBookings;
             });
           });
           adminMessagesUnsub = subscribeAllMessagesAdmin(today, (msgs) => {
             if (!active) return;
             setAdminMessages(msgs);
+          });
+          adminComplaintsUnsub = subscribeComplaintsAdmin(today, (items) => {
+            if (!active) return;
+            setAdminComplaints(items);
+          });
+          adminRefundsUnsub = subscribeRefundsAdmin((items) => {
+            if (!active) return;
+            setAdminRefunds(items);
+          });
+          adminPayoutsUnsub = subscribePayoutsAdmin((items) => {
+            if (!active) return;
+            setAdminPayouts(items);
+          });
+          adminAuditUnsub = subscribeAuditLogsAdmin((logs) => {
+            if (!active) return;
+            setAdminAuditLogs(logs);
           });
         }
       } catch (err) {
@@ -478,11 +604,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return () => {
       active = false;
       authUnsub();
-      if (bookingsUnsub) bookingsUnsub();
-      if (adminBookingsUnsub) adminBookingsUnsub();
-      if (adminMessagesUnsub) adminMessagesUnsub();
+      cleanupSubs();
     };
-  }, [today, updateState]);
+  }, [today, updateState, tokenRefreshTick]);
 
   const applyProfileToState = (user: FirebaseUser, profile: UserProfileBundle, activateHost?: boolean) => {
     setFirebaseUser(user);
@@ -506,8 +630,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         id: user.uid,
         name: profile.displayName,
         email: profile.email,
-        phone: profile.phone || '+255 700 000 000',
+        phone: profile.phone || '',
         role: profile.role,
+        hostActivated: profile.hostActivated,
+        suspended: profile.suspended,
+        suspendedReason: profile.suspendedReason,
       };
       if (idx >= 0) draft.users[idx] = { ...draft.users[idx], ...userRec };
       else draft.users.push(userRec);
@@ -553,16 +680,48 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return profile;
   };
 
+  const sendAdminVerificationEmail = async () => {
+    if (!auth.currentUser) throw new Error('Not signed in');
+    await sendEmailVerification(auth.currentUser);
+  };
+
+  const reloadFirebaseUser = async (): Promise<boolean> => {
+    const user = auth.currentUser;
+    if (!user) return false;
+    await user.reload();
+    await user.getIdToken(true);
+    setFirebaseUser(auth.currentUser);
+    const verifiedAdmin = Boolean(
+      auth.currentUser && auth.currentUser.emailVerified && isSuperAdminEmail(auth.currentUser.email)
+    );
+    setIsFirebaseAdmin(verifiedAdmin);
+    setTokenRefreshTick((n) => n + 1);
+    return verifiedAdmin;
+  };
+
   const signOutUser = async () => {
     if (auth.currentUser) {
       await signOut(auth);
     }
     setIsFirebaseAdmin(false);
     setAdminMessages([]);
+    setAdminComplaints([]);
+    setAdminRefunds([]);
+    setAdminPayouts([]);
+    setAdminAuditLogs([]);
+    setAdminUsers([]);
+    setMyComplaints([]);
+    setMyRefunds([]);
     updateState((d) => {
       d.me.signedIn = false;
       d.me.hostActivated = false;
       d.me.userId = '';
+      d.bookings = [];
+      d.applications = [];
+      d.users = [];
+      d.threads = [];
+      d.payouts = [];
+      d.audit = [];
     });
   };
 
@@ -612,11 +771,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const resetDemo = () => {
     const fresh = seed(today);
     fresh.seededFor = today;
+    fresh.me.currency = S.me.currency;
+    fresh.me.lang = S.me.lang;
+    fresh.wishlist = S.wishlist;
     setS(fresh);
     setCo(null);
     setAuthIntent(null);
-    persist(fresh);
-    toast('Demo data reset');
     go('home');
   };
 
@@ -656,9 +816,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         firebaseUser,
         authReady,
         isFirebaseAdmin,
+        isSuperAdminSignedIn: Boolean(firebaseUser && isSuperAdminEmail(firebaseUser.email)),
         adminMessages,
+        adminComplaints,
+        adminRefunds,
+        adminPayouts,
+        adminAuditLogs,
+        adminUsers,
+        myComplaints,
+        myRefunds,
         adminLoading,
         refreshAdminData,
+        sendAdminVerificationEmail,
+        reloadFirebaseUser,
         signInWithGoogle,
         signInWithEmail,
         registerWithEmail,

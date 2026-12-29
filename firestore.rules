@@ -32,12 +32,17 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    // SINGLE SUPER ADMIN ONLY: signed in, verified email, exact match
     function isAdmin() {
-      return isVerifiedUser() && (
-        request.auth.token.email == 'greysaga@gmail.com' ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin')
+      return isVerifiedUser() && request.auth.token.email == 'gsaga@govalens.com';
+    }
+
+    // Missing profile doc counts as not suspended
+    function isNotSuspended() {
+      return isSignedIn() && (
+        !exists(/databases/$(database)/documents/users/$(request.auth.uid)) ||
+        !('suspended' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data) ||
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.suspended != true
       );
     }
 
@@ -45,10 +50,18 @@ service cloud.firestore {
       return url is string && url.size() >= 1 && url.size() <= 500 && (url.matches('^https://.*') || url.matches('^/.*'));
     }
 
+    function isIsoDate(val) {
+      return val is string && val.size() == 10 && val.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
     // 3. Entity Validation Blueprints (Anti-Update-Gap)
     function isValidUserPublicProfile(data) {
       return data.keys().hasAll(['uid', 'displayName', 'role', 'hostActivated', 'currency', 'lang', 'wishlist', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'displayName', 'role', 'hostActivated', 'currency', 'lang', 'wishlist', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'role', 'hostActivated', 'currency', 'lang', 'wishlist',
+          'suspended', 'suspendedReason', 'suspendedAt',
+          'createdAt', 'updatedAt'
+        ])
         && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
         && data.role in ['guest', 'host', 'admin']
@@ -57,6 +70,9 @@ service cloud.firestore {
         && data.lang in ['en', 'sw']
         && data.wishlist is list && data.wishlist.size() <= 50
         && (data.wishlist.size() == 0 || (data.wishlist[0] is string && data.wishlist[0].size() <= 80))
+        && (!('suspended' in data) || data.suspended is bool)
+        && (!('suspendedReason' in data) || (data.suspendedReason is string && data.suspendedReason.size() <= 500))
+        && (!('suspendedAt' in data) || data.suspendedAt is timestamp)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -73,20 +89,13 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function isValidAdminRecord(data) {
-      return data.keys().hasAll(['uid', 'adminRole', 'grantedAt'])
-        && data.keys().hasOnly(['uid', 'adminRole', 'grantedAt'])
-        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
-        && data.adminRole in ['super', 'operations', 'finance', 'trust', 'support', 'content']
-        && data.grantedAt is timestamp;
-    }
-
     function isValidPropertyListing(data) {
       return data.keys().hasAll(['id', 'hostUid', 'name', 'number', 'type', 'city', 'area', 'status', 'vibe', 'basePriceUSD', 'currency', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
           'id', 'hostUid', 'name', 'number', 'type', 'city', 'region', 'area', 'address',
           'status', 'vibe', 'basePriceUSD', 'cleaningFeeUSD', 'currency', 'about',
           'maxGuests', 'bedrooms', 'bathrooms', 'amenities', 'imageUrls', 'quality',
+          'approvalStatus', 'reviewReason', 'reviewedBy', 'reviewedAt',
           'createdAt', 'updatedAt'
         ])
         && data.id is string && data.id.size() >= 1 && data.id.size() <= 80 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
@@ -110,6 +119,10 @@ service cloud.firestore {
         && (!('amenities' in data) || (data.amenities is list && data.amenities.size() <= 30 && (data.amenities.size() == 0 || (data.amenities[0] is string && data.amenities[0].size() <= 60))))
         && (!('imageUrls' in data) || (data.imageUrls is list && data.imageUrls.size() <= 12 && (data.imageUrls.size() == 0 || isSafeImgUrl(data.imageUrls[0]))))
         && (!('quality' in data) || (data.quality is int && data.quality >= 1 && data.quality <= 5))
+        && (!('approvalStatus' in data) || data.approvalStatus in ['pending', 'approved', 'rejected', 'changes_requested', 'suspended'])
+        && (!('reviewReason' in data) || (data.reviewReason is string && data.reviewReason.size() <= 1000))
+        && (!('reviewedBy' in data) || (data.reviewedBy is string && data.reviewedBy.size() <= 160))
+        && (!('reviewedAt' in data) || data.reviewedAt is timestamp)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -125,7 +138,8 @@ service cloud.firestore {
           'ref', 'propertyId', 'propertyName', 'roomTypeId', 'ratePlanId',
           'guestUid', 'hostUid', 'guestName', 'guestEmail', 'guestPhone', 'specialRequests',
           'checkIn', 'checkOut', 'rooms', 'adults', 'totalTZS', 'commissionTZS', 'hostNetTZS',
-          'paymentMethod', 'escrow', 'status', 'createdAt', 'updatedAt'
+          'paymentMethod', 'escrow', 'status', 'paymentRef', 'paymentDate', 'refundedTZS',
+          'createdAt', 'updatedAt'
         ])
         && data.ref is string && data.ref.size() >= 1 && data.ref.size() <= 40 && data.ref.matches('^[a-zA-Z0-9_\\-]+$')
         && data.propertyId is string && data.propertyId.size() >= 1 && data.propertyId.size() <= 80 && data.propertyId.matches('^[a-zA-Z0-9_\\-]+$')
@@ -138,16 +152,19 @@ service cloud.firestore {
         && (!('guestEmail' in data) || (data.guestEmail is string && data.guestEmail.size() <= 160))
         && (!('guestPhone' in data) || (data.guestPhone is string && data.guestPhone.size() <= 32))
         && (!('specialRequests' in data) || (data.specialRequests is string && data.specialRequests.size() <= 500))
-        && data.checkIn is string && data.checkIn.size() == 10 && data.checkIn.matches('^\\d{4}-\\d{2}-\\d{2}$')
-        && data.checkOut is string && data.checkOut.size() == 10 && data.checkOut.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && isIsoDate(data.checkIn)
+        && isIsoDate(data.checkOut)
         && data.rooms is int && data.rooms >= 1 && data.rooms <= 20
         && data.adults is int && data.adults >= 1 && data.adults <= 30
         && data.totalTZS is int && data.totalTZS >= 0
         && data.commissionTZS is int && data.commissionTZS >= 0
         && data.hostNetTZS is int && data.hostNetTZS >= 0
         && data.paymentMethod is string && data.paymentMethod.size() >= 1 && data.paymentMethod.size() <= 40
-        && data.escrow in ['held', 'released', 'refunded', 'part-released']
+        && data.escrow in ['unpaid', 'held', 'released', 'refunded', 'part-released']
         && data.status in ['pending', 'confirmed', 'checked_in', 'completed', 'cancelled', 'no_show']
+        && (!('paymentRef' in data) || (data.paymentRef is string && data.paymentRef.size() <= 120))
+        && (!('paymentDate' in data) || isIsoDate(data.paymentDate))
+        && (!('refundedTZS' in data) || (data.refundedTZS is int && data.refundedTZS >= 0 && data.refundedTZS <= data.totalTZS))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -158,7 +175,7 @@ service cloud.firestore {
         && data.id is string && data.id.size() >= 1 && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
         && data.propertyId is string && data.propertyId.size() >= 1 && data.propertyId.size() <= 80 && data.propertyId.matches('^[a-zA-Z0-9_\\-]+$')
         && data.roomTypeId is string && data.roomTypeId.size() >= 1 && data.roomTypeId.size() <= 80 && data.roomTypeId.matches('^[a-zA-Z0-9_\\-]+$')
-        && data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && isIsoDate(data.date)
         && data.blocked is bool
         && (!('priceUSD' in data) || (data.priceUSD is number && data.priceUSD >= 1 && data.priceUSD <= 100000))
         && (!('minStay' in data) || (data.minStay is int && data.minStay >= 1 && data.minStay <= 90))
@@ -208,15 +225,36 @@ service cloud.firestore {
 
     function isValidPartnerApplication(data) {
       return data.keys().hasAll(['id', 'applicantUid', 'kind', 'status', 'hostName', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'applicantUid', 'kind', 'status', 'hostName', 'propertyName', 'city', 'summary', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'applicantUid', 'kind', 'status', 'hostName', 'hostType',
+          'hostEmail', 'hostPhone', 'propertyName', 'propertyType', 'city', 'area', 'street',
+          'priceUSD', 'maxGuests', 'bedrooms', 'bathrooms', 'summary',
+          'photoUrls', 'documents', 'reviewReason', 'reviewedBy', 'reviewedAt',
+          'createdAt', 'updatedAt'
+        ])
         && data.id is string && data.id.size() >= 1 && data.id.size() <= 64 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
         && data.applicantUid is string && data.applicantUid.size() >= 1 && data.applicantUid.size() <= 128 && data.applicantUid.matches('^[a-zA-Z0-9_\\-]+$')
         && data.kind in ['listing', 'kyc', 'claim', 'rename', 'review']
-        && data.status in ['pending', 'approved', 'denied']
+        && data.status in ['pending', 'approved', 'denied', 'rejected', 'changes_requested', 'suspended', 'reinstated']
         && data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 100
+        && (!('hostType' in data) || (data.hostType is string && data.hostType.size() <= 30))
+        && (!('hostEmail' in data) || (data.hostEmail is string && data.hostEmail.size() <= 160))
+        && (!('hostPhone' in data) || (data.hostPhone is string && data.hostPhone.size() <= 32))
         && (!('propertyName' in data) || (data.propertyName is string && data.propertyName.size() <= 80))
+        && (!('propertyType' in data) || (data.propertyType is string && data.propertyType.size() <= 40))
         && (!('city' in data) || (data.city is string && data.city.size() <= 60))
-        && (!('summary' in data) || (data.summary is string && data.summary.size() <= 500))
+        && (!('area' in data) || (data.area is string && data.area.size() <= 80))
+        && (!('street' in data) || (data.street is string && data.street.size() <= 200))
+        && (!('priceUSD' in data) || (data.priceUSD is number && data.priceUSD >= 1 && data.priceUSD <= 100000))
+        && (!('maxGuests' in data) || (data.maxGuests is int && data.maxGuests >= 1 && data.maxGuests <= 30))
+        && (!('bedrooms' in data) || (data.bedrooms is int && data.bedrooms >= 0 && data.bedrooms <= 50))
+        && (!('bathrooms' in data) || (data.bathrooms is int && data.bathrooms >= 1 && data.bathrooms <= 50))
+        && (!('summary' in data) || (data.summary is string && data.summary.size() <= 1000))
+        && (!('photoUrls' in data) || (data.photoUrls is list && data.photoUrls.size() <= 12 && (data.photoUrls.size() == 0 || isSafeImgUrl(data.photoUrls[0]))))
+        && (!('documents' in data) || (data.documents is list && data.documents.size() <= 10 && (data.documents.size() == 0 || (data.documents[0] is string && data.documents[0].size() <= 300))))
+        && (!('reviewReason' in data) || (data.reviewReason is string && data.reviewReason.size() <= 1000))
+        && (!('reviewedBy' in data) || (data.reviewedBy is string && data.reviewedBy.size() <= 160))
+        && (!('reviewedAt' in data) || data.reviewedAt is timestamp)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -231,6 +269,135 @@ service cloud.firestore {
         && (!('propertyName' in data) || (data.propertyName is string && data.propertyName.size() <= 80))
         && (!('priceUSD' in data) || (data.priceUSD is number && data.priceUSD >= 0 && data.priceUSD <= 100000))
         && data.updatedAt is timestamp;
+    }
+
+    function isValidComplaint(data) {
+      return data.keys().hasAll([
+        'id', 'bookingRef', 'propertyId', 'propertyName', 'guestUid', 'hostUid',
+        'reporterUid', 'reporterRole', 'reporterName', 'subject', 'description',
+        'status', 'priority', 'createdAt', 'updatedAt'
+      ])
+        && data.keys().hasOnly([
+          'id', 'bookingRef', 'propertyId', 'propertyName', 'guestUid', 'hostUid',
+          'reporterUid', 'reporterRole', 'reporterName', 'subject', 'description',
+          'status', 'priority', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 80 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.bookingRef is string && data.bookingRef.size() >= 1 && data.bookingRef.size() <= 40 && data.bookingRef.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.propertyId is string && data.propertyId.size() >= 1 && data.propertyId.size() <= 80 && data.propertyId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.propertyName is string && data.propertyName.size() >= 1 && data.propertyName.size() <= 120
+        && data.guestUid is string && data.guestUid.size() >= 1 && data.guestUid.size() <= 128 && data.guestUid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.hostUid is string && data.hostUid.size() >= 1 && data.hostUid.size() <= 128 && data.hostUid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.reporterUid is string && data.reporterUid.size() >= 1 && data.reporterUid.size() <= 128 && data.reporterUid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.reporterRole in ['guest', 'host']
+        && data.reporterName is string && data.reporterName.size() >= 1 && data.reporterName.size() <= 100
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 120
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 2000
+        && data.status in ['open', 'in_progress', 'resolved', 'closed']
+        && data.priority in ['low', 'medium', 'high', 'urgent']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidComplaintMessage(data) {
+      return data.keys().hasAll(['id', 'complaintId', 'senderUid', 'senderRole', 'senderName', 'body', 'createdAt'])
+        && data.keys().hasOnly(['id', 'complaintId', 'senderUid', 'senderRole', 'senderName', 'body', 'createdAt'])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 80 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.complaintId is string && data.complaintId.size() >= 1 && data.complaintId.size() <= 80 && data.complaintId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.senderUid is string && data.senderUid.size() >= 1 && data.senderUid.size() <= 128 && data.senderUid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.senderRole in ['guest', 'host', 'admin']
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 100
+        && data.body is string && data.body.size() >= 1 && data.body.size() <= 2000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidInternalNote(data) {
+      return data.keys().hasAll(['id', 'complaintId', 'authorUid', 'authorEmail', 'body', 'createdAt'])
+        && data.keys().hasOnly(['id', 'complaintId', 'authorUid', 'authorEmail', 'body', 'createdAt'])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 80 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.complaintId is string && data.complaintId.size() >= 1 && data.complaintId.size() <= 80 && data.complaintId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128 && data.authorUid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.authorEmail is string && data.authorEmail.size() >= 3 && data.authorEmail.size() <= 160
+        && data.body is string && data.body.size() >= 1 && data.body.size() <= 2000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidRefundRequest(data) {
+      return data.keys().hasAll([
+        'id', 'bookingRef', 'propertyId', 'propertyName', 'guestUid', 'guestName', 'hostUid',
+        'paidTZS', 'earlierRefundedTZS', 'requestedTZS', 'approvedTZS', 'status', 'reason',
+        'createdAt', 'updatedAt'
+      ])
+        && data.keys().hasOnly([
+          'id', 'bookingRef', 'propertyId', 'propertyName', 'guestUid', 'guestName', 'hostUid',
+          'paidTZS', 'earlierRefundedTZS', 'requestedTZS', 'approvedTZS', 'status', 'reason',
+          'adminReason', 'paymentRef', 'paymentDate', 'decidedBy', 'decidedAt',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 80 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.bookingRef is string && data.bookingRef.size() >= 1 && data.bookingRef.size() <= 40 && data.bookingRef.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.propertyId is string && data.propertyId.size() >= 1 && data.propertyId.size() <= 80 && data.propertyId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.propertyName is string && data.propertyName.size() >= 1 && data.propertyName.size() <= 120
+        && data.guestUid is string && data.guestUid.size() >= 1 && data.guestUid.size() <= 128 && data.guestUid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.guestName is string && data.guestName.size() >= 1 && data.guestName.size() <= 100
+        && data.hostUid is string && data.hostUid.size() >= 1 && data.hostUid.size() <= 128 && data.hostUid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.paidTZS is int && data.paidTZS >= 0
+        && data.earlierRefundedTZS is int && data.earlierRefundedTZS >= 0 && data.earlierRefundedTZS <= data.paidTZS
+        && data.requestedTZS is int && data.requestedTZS > 0 && data.requestedTZS <= (data.paidTZS - data.earlierRefundedTZS)
+        && data.approvedTZS is int && data.approvedTZS >= 0 && data.approvedTZS <= (data.paidTZS - data.earlierRefundedTZS)
+        && data.status in ['requested', 'approved_full', 'approved_partial', 'rejected', 'refunded']
+        && data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 1000
+        && (!('adminReason' in data) || (data.adminReason is string && data.adminReason.size() <= 1000))
+        && (!('paymentRef' in data) || (data.paymentRef is string && data.paymentRef.size() <= 120))
+        && (!('paymentDate' in data) || isIsoDate(data.paymentDate))
+        && (!('decidedBy' in data) || (data.decidedBy is string && data.decidedBy.size() <= 160))
+        && (!('decidedAt' in data) || data.decidedAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHostPayoutRecord(data) {
+      return data.keys().hasAll([
+        'id', 'bookingRef', 'propertyId', 'propertyName', 'hostUid',
+        'grossTZS', 'commissionPct', 'commissionTZS', 'refundedTZS', 'netDueTZS',
+        'status', 'createdAt', 'updatedAt'
+      ])
+        && data.keys().hasOnly([
+          'id', 'bookingRef', 'propertyId', 'propertyName', 'hostUid',
+          'grossTZS', 'commissionPct', 'commissionTZS', 'refundedTZS', 'netDueTZS',
+          'status', 'holdReason', 'paymentRef', 'paymentDate', 'updatedBy',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 80 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.bookingRef is string && data.bookingRef.size() >= 1 && data.bookingRef.size() <= 40 && data.bookingRef.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.propertyId is string && data.propertyId.size() >= 1 && data.propertyId.size() <= 80 && data.propertyId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.propertyName is string && data.propertyName.size() >= 1 && data.propertyName.size() <= 120
+        && data.hostUid is string && data.hostUid.size() >= 1 && data.hostUid.size() <= 128 && data.hostUid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.grossTZS is int && data.grossTZS >= 0
+        && data.commissionPct is number && data.commissionPct >= 0 && data.commissionPct <= 100
+        && data.commissionTZS is int && data.commissionTZS >= 0
+        && data.refundedTZS is int && data.refundedTZS >= 0
+        && data.netDueTZS is int && data.netDueTZS >= 0
+        && data.status in ['pending', 'on_hold', 'approved', 'paid']
+        && (!('holdReason' in data) || (data.holdReason is string && data.holdReason.size() <= 500))
+        && (!('paymentRef' in data) || (data.paymentRef is string && data.paymentRef.size() <= 120))
+        && (!('paymentDate' in data) || isIsoDate(data.paymentDate))
+        && (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 160))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['id', 'actorUid', 'actorEmail', 'action', 'targetType', 'targetId', 'reason', 'createdAt'])
+        && data.keys().hasOnly(['id', 'actorUid', 'actorEmail', 'action', 'targetType', 'targetId', 'reason', 'createdAt'])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 80 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128 && data.actorUid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 160
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 120
+        && data.targetType in ['listing', 'application', 'complaint', 'refund', 'payout', 'user', 'booking', 'system']
+        && data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128
+        && data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 1000
+        && data.createdAt is timestamp;
     }
 
     // 4. Connection check document
@@ -249,7 +416,15 @@ service cloud.firestore {
         && isValidUserPublicProfile(incoming())
         && isOwner(userId)
         && incoming().uid == request.auth.uid
-        && (incoming().role in ['guest', 'host'] || isAdmin())
+        && (
+          isAdmin() ||
+          (
+            incoming().role in ['guest', 'host']
+            && !('suspended' in incoming())
+            && !('suspendedReason' in incoming())
+            && !('suspendedAt' in incoming())
+          )
+        )
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
@@ -304,28 +479,35 @@ service cloud.firestore {
       }
     }
 
-    // 6. Admins RBAC Lookup Table (Admin Managed Only)
+    // 6. Legacy Admins collection locked to Super Admin only (unused by isAdmin())
     match /admins/{userId} {
-      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
-      allow list: if isAdmin();
-      allow create, update: if isAdmin() && isValidId(userId) && isValidAdminRecord(incoming());
-      allow delete: if isAdmin();
+      allow get, list, create, update, delete: if isAdmin() && isValidId(userId);
     }
 
-    // 7. Property Listings
+    // 7. Property Listings (legacy live open listings without approvalStatus stay visible)
     match /properties/{propertyId} {
       allow get: if isValidId(propertyId) && (
-        existing().status == 'open' ||
+        (existing().status == 'open' && (!('approvalStatus' in existing()) || existing().approvalStatus == 'approved')) ||
         (isSignedIn() && existing().hostUid == request.auth.uid) ||
         isAdmin()
       );
-      allow list: if existing().status == 'open' || (isSignedIn() && existing().hostUid == request.auth.uid) || isAdmin();
+      allow list: if (existing().status == 'open' && (!('approvalStatus' in existing()) || existing().approvalStatus == 'approved'))
+        || (isSignedIn() && existing().hostUid == request.auth.uid)
+        || isAdmin();
 
       allow create: if isVerifiedUser()
         && isValidId(propertyId)
         && isValidPropertyListing(incoming())
         && incoming().id == propertyId
-        && (incoming().hostUid == request.auth.uid || isAdmin())
+        && (
+          isAdmin() ||
+          (
+            isNotSuspended()
+            && incoming().hostUid == request.auth.uid
+            && incoming().status != 'open'
+            && incoming().approvalStatus == 'pending'
+          )
+        )
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
@@ -338,9 +520,30 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           isAdmin() ||
-          (existing().hostUid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly([
-            'status', 'basePriceUSD', 'cleaningFeeUSD', 'about', 'maxGuests', 'bedrooms', 'bathrooms', 'amenities', 'imageUrls', 'updatedAt'
-          ]))
+          (
+            isNotSuspended()
+            && existing().hostUid == request.auth.uid
+            && (
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status', 'basePriceUSD', 'cleaningFeeUSD', 'updatedAt'
+                ])
+                && (
+                  incoming().status != 'open' ||
+                  !('approvalStatus' in existing()) ||
+                  existing().approvalStatus == 'approved'
+                )
+              ) ||
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status', 'approvalStatus', 'basePriceUSD', 'cleaningFeeUSD',
+                  'about', 'maxGuests', 'bedrooms', 'bathrooms', 'amenities', 'imageUrls', 'updatedAt'
+                ])
+                && incoming().approvalStatus == 'pending'
+                && incoming().status != 'open'
+              )
+            )
+          )
         );
 
       allow delete: if isAdmin();
@@ -362,15 +565,30 @@ service cloud.firestore {
       allow create: if isValidId(bookingId)
         && isValidBookingRecord(incoming())
         && incoming().ref == bookingId
-        && incoming().status in ['pending', 'confirmed']
-        && incoming().escrow == 'held'
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/properties/$(incoming().propertyId))
+        && incoming().hostUid == get(/databases/$(database)/documents/properties/$(incoming().propertyId)).data.hostUid
         && (
-          (request.auth == null && incoming().guestUid == 'guest') ||
-          (isVerifiedUser() && incoming().guestUid == request.auth.uid)
-        )
-        && (incoming().hostUid in ['h-vsg', 'h-neema'] || exists(/databases/$(database)/documents/properties/$(incoming().propertyId)));
+          (
+            isAdmin()
+            && (
+              (incoming().escrow != 'held' && incoming().status != 'confirmed') ||
+              ('paymentRef' in incoming() && incoming().paymentRef.size() >= 1 && 'paymentDate' in incoming() && isIsoDate(incoming().paymentDate))
+            )
+          ) ||
+          (
+            incoming().status == 'pending'
+            && incoming().escrow == 'unpaid'
+            && (!('refundedTZS' in incoming()) || incoming().refundedTZS == 0)
+            && !('paymentRef' in incoming())
+            && !('paymentDate' in incoming())
+            && (
+              (request.auth == null && incoming().guestUid == 'guest') ||
+              (isVerifiedUser() && isNotSuspended() && incoming().guestUid == request.auth.uid)
+            )
+          )
+        );
 
       allow update: if isVerifiedUser()
         && isValidId(bookingId)
@@ -382,20 +600,31 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          isAdmin() ||
           (
+            isAdmin()
+            && (
+              (
+                !(incoming().escrow == 'held' && existing().escrow != 'held')
+                && !(incoming().status == 'confirmed' && existing().status == 'pending')
+              ) ||
+              ('paymentRef' in incoming() && incoming().paymentRef.size() >= 1 && 'paymentDate' in incoming() && isIsoDate(incoming().paymentDate))
+            )
+          ) ||
+          (
+            isNotSuspended() &&
             existing().status in ['pending', 'confirmed'] &&
             existing().guestUid == request.auth.uid &&
             incoming().status == 'cancelled' &&
-            incoming().escrow in ['refunded', 'part-released'] &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'escrow', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
           ) ||
           (
-            existing().status in ['pending', 'confirmed', 'checked_in'] &&
+            isNotSuspended() &&
             existing().hostUid == request.auth.uid &&
-            incoming().status in ['confirmed', 'checked_in', 'completed', 'no_show'] &&
-            incoming().escrow in ['held', 'released'] &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'escrow', 'updatedAt'])
+            (
+              (existing().status == 'confirmed' && incoming().status in ['checked_in', 'completed', 'no_show']) ||
+              (existing().status == 'checked_in' && incoming().status == 'completed')
+            ) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
           )
         );
 
@@ -416,6 +645,7 @@ service cloud.firestore {
         && (
           isAdmin() ||
           (
+            isNotSuspended() &&
             exists(/databases/$(database)/documents/properties/$(incoming().propertyId)) &&
             get(/databases/$(database)/documents/properties/$(incoming().propertyId)).data.hostUid == request.auth.uid
           )
@@ -423,6 +653,7 @@ service cloud.firestore {
 
       allow delete: if isAdmin() || (
         isVerifiedUser() &&
+        isNotSuspended() &&
         exists(/databases/$(database)/documents/properties/$(existing().propertyId)) &&
         get(/databases/$(database)/documents/properties/$(existing().propertyId)).data.hostUid == request.auth.uid
       );
@@ -448,8 +679,8 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && (
           isAdmin() ||
-          (incoming().senderRole == 'guest' && incoming().guestUid == request.auth.uid) ||
-          (incoming().senderRole == 'host' && incoming().hostUid == request.auth.uid)
+          (isNotSuspended() && incoming().senderRole == 'guest' && incoming().guestUid == request.auth.uid) ||
+          (isNotSuspended() && incoming().senderRole == 'host' && incoming().hostUid == request.auth.uid)
         );
 
       allow update: if isVerifiedUser()
@@ -463,7 +694,7 @@ service cloud.firestore {
         && incoming().senderRole == existing().senderRole
         && incoming().body == existing().body
         && incoming().createdAt == existing().createdAt
-        && (isAdmin() || existing().hostUid == request.auth.uid)
+        && (isAdmin() || (isNotSuspended() && existing().hostUid == request.auth.uid))
         && incoming().diff(existing()).affectedKeys().hasOnly(['readByAdmin']);
 
       allow delete: if isAdmin();
@@ -475,6 +706,7 @@ service cloud.firestore {
       allow list: if existing().published == true || isAdmin();
 
       allow create: if isVerifiedUser()
+        && isNotSuspended()
         && isValidId(reviewId)
         && isValidReviewRecord(incoming())
         && incoming().authorUid == request.auth.uid
@@ -496,13 +728,13 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           isAdmin() ||
-          (existing().hostUid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['reply', 'updatedAt']))
+          (isNotSuspended() && existing().hostUid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['reply', 'updatedAt']))
         );
 
       allow delete: if isAdmin();
     }
 
-    // 12. Partner Applications (Host Onboarding / KYC Queue)
+    // 12. Partner Applications (Host Onboarding / KYC Review Queue)
     match /applications/{applicationId} {
       allow get: if isValidId(applicationId) && isSignedIn() && (
         existing().applicantUid == request.auth.uid ||
@@ -514,6 +746,7 @@ service cloud.firestore {
       );
 
       allow create: if isVerifiedUser()
+        && isNotSuspended()
         && isValidId(applicationId)
         && isValidPartnerApplication(incoming())
         && incoming().id == applicationId
@@ -555,6 +788,214 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly(['stepIndex', 'category', 'city', 'propertyName', 'priceUSD', 'updatedAt']);
 
       allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
+    }
+
+    // 14. Complaints Desk (+ party reply thread + ADMIN-ONLY internal notes)
+    match /complaints/{complaintId} {
+      allow get: if isValidId(complaintId) && isSignedIn() && (
+        isAdmin() ||
+        existing().guestUid == request.auth.uid ||
+        existing().hostUid == request.auth.uid
+      );
+      allow list: if isSignedIn() && (
+        isAdmin() ||
+        existing().guestUid == request.auth.uid ||
+        existing().hostUid == request.auth.uid
+      );
+
+      allow create: if isVerifiedUser()
+        && isNotSuspended()
+        && isValidId(complaintId)
+        && isValidComplaint(incoming())
+        && incoming().id == complaintId
+        && incoming().reporterUid == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/bookings/$(incoming().bookingRef))
+        && incoming().guestUid == get(/databases/$(database)/documents/bookings/$(incoming().bookingRef)).data.guestUid
+        && incoming().hostUid == get(/databases/$(database)/documents/bookings/$(incoming().bookingRef)).data.hostUid
+        && incoming().propertyId == get(/databases/$(database)/documents/bookings/$(incoming().bookingRef)).data.propertyId
+        && (
+          (incoming().reporterRole == 'guest' && get(/databases/$(database)/documents/bookings/$(incoming().bookingRef)).data.guestUid == request.auth.uid) ||
+          (incoming().reporterRole == 'host' && get(/databases/$(database)/documents/bookings/$(incoming().bookingRef)).data.hostUid == request.auth.uid)
+        );
+
+      allow update: if isAdmin()
+        && isValidId(complaintId)
+        && isValidComplaint(incoming())
+        && incoming().id == existing().id
+        && incoming().bookingRef == existing().bookingRef
+        && incoming().guestUid == existing().guestUid
+        && incoming().hostUid == existing().hostUid
+        && incoming().reporterUid == existing().reporterUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isAdmin();
+
+      match /messages/{messageId} {
+        allow get: if isValidId(complaintId) && isValidId(messageId) && isSignedIn() && (
+          isAdmin() ||
+          (
+            exists(/databases/$(database)/documents/complaints/$(complaintId)) && (
+              get(/databases/$(database)/documents/complaints/$(complaintId)).data.guestUid == request.auth.uid ||
+              get(/databases/$(database)/documents/complaints/$(complaintId)).data.hostUid == request.auth.uid
+            )
+          )
+        );
+        allow list: if isSignedIn() && (
+          isAdmin() ||
+          (
+            exists(/databases/$(database)/documents/complaints/$(complaintId)) && (
+              get(/databases/$(database)/documents/complaints/$(complaintId)).data.guestUid == request.auth.uid ||
+              get(/databases/$(database)/documents/complaints/$(complaintId)).data.hostUid == request.auth.uid
+            )
+          )
+        );
+
+        allow create: if isVerifiedUser()
+          && isValidId(complaintId)
+          && isValidId(messageId)
+          && isValidComplaintMessage(incoming())
+          && incoming().id == messageId
+          && incoming().complaintId == complaintId
+          && incoming().senderUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && (
+            (isAdmin() && incoming().senderRole == 'admin') ||
+            (
+              isNotSuspended() &&
+              exists(/databases/$(database)/documents/complaints/$(complaintId)) && (
+                (incoming().senderRole == 'guest' && get(/databases/$(database)/documents/complaints/$(complaintId)).data.guestUid == request.auth.uid) ||
+                (incoming().senderRole == 'host' && get(/databases/$(database)/documents/complaints/$(complaintId)).data.hostUid == request.auth.uid)
+              )
+            )
+          );
+
+        allow update: if false;
+        allow delete: if isAdmin();
+      }
+
+      // Strictly isolated: ONLY Super Admin can read or write internal notes
+      match /internalNotes/{noteId} {
+        allow get: if isAdmin() && isValidId(complaintId) && isValidId(noteId);
+        allow list: if isAdmin();
+        allow create: if isAdmin()
+          && isValidId(complaintId)
+          && isValidId(noteId)
+          && isValidInternalNote(incoming())
+          && incoming().id == noteId
+          && incoming().complaintId == complaintId
+          && incoming().authorUid == request.auth.uid
+          && incoming().createdAt == request.time;
+        allow update, delete: if false;
+      }
+    }
+
+    // 15. Refund Requests (manual settlement recorded by Super Admin only)
+    match /refunds/{refundId} {
+      allow get: if isValidId(refundId) && isSignedIn() && (
+        isAdmin() ||
+        existing().guestUid == request.auth.uid ||
+        existing().hostUid == request.auth.uid
+      );
+      allow list: if isSignedIn() && (
+        isAdmin() ||
+        existing().guestUid == request.auth.uid ||
+        existing().hostUid == request.auth.uid
+      );
+
+      allow create: if isVerifiedUser()
+        && isNotSuspended()
+        && isValidId(refundId)
+        && isValidRefundRequest(incoming())
+        && incoming().id == refundId
+        && incoming().guestUid == request.auth.uid
+        && incoming().status == 'requested'
+        && incoming().approvedTZS == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/bookings/$(incoming().bookingRef))
+        && get(/databases/$(database)/documents/bookings/$(incoming().bookingRef)).data.guestUid == request.auth.uid
+        && get(/databases/$(database)/documents/bookings/$(incoming().bookingRef)).data.hostUid == incoming().hostUid
+        && get(/databases/$(database)/documents/bookings/$(incoming().bookingRef)).data.propertyId == incoming().propertyId
+        && incoming().paidTZS == get(/databases/$(database)/documents/bookings/$(incoming().bookingRef)).data.totalTZS
+        && get(/databases/$(database)/documents/bookings/$(incoming().bookingRef)).data.escrow != 'unpaid'
+        && incoming().earlierRefundedTZS == (
+          'refundedTZS' in get(/databases/$(database)/documents/bookings/$(incoming().bookingRef)).data
+            ? get(/databases/$(database)/documents/bookings/$(incoming().bookingRef)).data.refundedTZS
+            : 0
+        );
+
+      allow update: if isAdmin()
+        && isValidId(refundId)
+        && isValidRefundRequest(incoming())
+        && incoming().id == existing().id
+        && incoming().bookingRef == existing().bookingRef
+        && incoming().guestUid == existing().guestUid
+        && incoming().hostUid == existing().hostUid
+        && incoming().paidTZS == existing().paidTZS
+        && incoming().earlierRefundedTZS == existing().earlierRefundedTZS
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().status != 'refunded' ||
+          ('paymentRef' in incoming() && incoming().paymentRef.size() >= 1 && 'paymentDate' in incoming())
+        );
+
+      allow delete: if false;
+    }
+
+    // 16. Host Payout Ledger (manual settlement recorded by Super Admin only)
+    match /payouts/{payoutId} {
+      allow get: if isValidId(payoutId) && isSignedIn() && (
+        isAdmin() ||
+        existing().hostUid == request.auth.uid
+      );
+      allow list: if isSignedIn() && (
+        isAdmin() ||
+        existing().hostUid == request.auth.uid
+      );
+
+      allow create: if isAdmin()
+        && isValidId(payoutId)
+        && isValidHostPayoutRecord(incoming())
+        && incoming().id == payoutId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          incoming().status != 'paid' ||
+          ('paymentRef' in incoming() && incoming().paymentRef.size() >= 1 && 'paymentDate' in incoming())
+        );
+
+      allow update: if isAdmin()
+        && isValidId(payoutId)
+        && isValidHostPayoutRecord(incoming())
+        && incoming().id == existing().id
+        && incoming().bookingRef == existing().bookingRef
+        && incoming().hostUid == existing().hostUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().status != 'paid' ||
+          ('paymentRef' in incoming() && incoming().paymentRef.size() >= 1 && 'paymentDate' in incoming())
+        );
+
+      allow delete: if false;
+    }
+
+    // 17. Append-Only Immutable Audit Logs (Super Admin create & read only)
+    match /auditLogs/{logId} {
+      allow get: if isAdmin() && isValidId(logId);
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(logId)
+        && isValidAuditLog(incoming())
+        && incoming().id == logId
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
     }
   }
 }

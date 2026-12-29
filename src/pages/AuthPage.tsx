@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowRight, Building2, ShieldCheck } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { isSuperAdminEmail } from '../lib/firebase';
 
 export function AuthPage({ initialMode = 'signin' }: { initialMode?: 'signin' | 'register' }) {
   const { authIntent, setAuthIntent, go, toast, signInWithGoogle, signInWithEmail, registerWithEmail } = useApp();
@@ -17,8 +18,13 @@ export function AuthPage({ initialMode = 'signin' }: { initialMode?: 'signin' | 
     setAuthError(null);
   }, [initialMode]);
 
-  const finishRedirect = (displayName: string, isListingFlow: boolean) => {
+  const finishRedirect = (displayName: string, signedInEmail: string | undefined, isListingFlow: boolean) => {
     setAuthIntent(null);
+    if (isSuperAdminEmail(signedInEmail)) {
+      toast(`Welcome, ${displayName}`);
+      go('admin');
+      return;
+    }
     if (isListingFlow) {
       toast(`Welcome, ${displayName}. Activate your hosting account to continue.`);
       go('host-activation');
@@ -60,7 +66,7 @@ export function AuthPage({ initialMode = 'signin' }: { initialMode?: 'signin' | 
         displayName: mode === 'register' && name.trim() ? name.trim() : undefined,
         phone: mode === 'register' && phone.trim() ? phone.trim() : undefined,
       });
-      finishRedirect(profile.displayName, isListingFlow);
+      finishRedirect(profile.displayName, profile.email, isListingFlow);
     } catch (err: unknown) {
       setAuthError(mapFirebaseAuthError(err));
     } finally {
@@ -83,7 +89,7 @@ export function AuthPage({ initialMode = 'signin' }: { initialMode?: 'signin' | 
     const isListingFlow = authIntent === 'list-property';
     try {
       const profile = await registerWithEmail(cleanName, cleanEmail, password, cleanPhone);
-      finishRedirect(profile.displayName, isListingFlow);
+      finishRedirect(profile.displayName, profile.email || cleanEmail, isListingFlow);
     } catch (err: unknown) {
       setAuthError(mapFirebaseAuthError(err));
     } finally {
@@ -104,7 +110,7 @@ export function AuthPage({ initialMode = 'signin' }: { initialMode?: 'signin' | 
     const isListingFlow = authIntent === 'list-property';
     try {
       const profile = await signInWithEmail(cleanEmail, password);
-      finishRedirect(profile.displayName, isListingFlow);
+      finishRedirect(profile.displayName, profile.email || cleanEmail, isListingFlow);
     } catch (err: unknown) {
       setAuthError(mapFirebaseAuthError(err));
     } finally {

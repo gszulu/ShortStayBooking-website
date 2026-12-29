@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   Building2,
@@ -8,20 +9,31 @@ import {
   LayoutDashboard,
   Lock,
   LogOut,
+  MailCheck,
   Menu,
   MessageSquare,
   RefreshCw,
+  RotateCcw,
+  ScrollText,
   ShieldAlert,
   ShieldCheck,
   Star,
+  Users,
+  Wallet,
   X,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { isSuperAdminEmail } from '../lib/firebase';
+import { AdminAuditLog } from '../components/admin/AdminAuditLog';
 import { AdminCalendar } from '../components/admin/AdminCalendar';
+import { AdminComplaints } from '../components/admin/AdminComplaints';
 import { AdminInboxReviews } from '../components/admin/AdminInboxReviews';
 import { AdminOverview } from '../components/admin/AdminOverview';
+import { AdminPayouts } from '../components/admin/AdminPayouts';
 import { AdminProperties } from '../components/admin/AdminProperties';
+import { AdminRefunds } from '../components/admin/AdminRefunds';
 import { AdminReservations } from '../components/admin/AdminReservations';
+import { AdminUsers } from '../components/admin/AdminUsers';
 
 type AdminNavItem = {
   route: string;
@@ -54,10 +66,10 @@ function AdminLoginScreen() {
     setErrorMsg(null);
     try {
       const profile = await signInWithGoogle();
-      if (profile.role !== 'admin') {
-        setErrorMsg('This account does not have role: "admin" in Firestore.');
+      if (!isSuperAdminEmail(profile.email)) {
+        setErrorMsg('Access restricted. This account is not authorized for Super Admin access.');
       } else {
-        toast(`Signed in to Extranet as ${profile.displayName}`);
+        toast(`Signed in as ${profile.displayName}`);
       }
     } catch (err) {
       setErrorMsg(mapAuthError(err));
@@ -70,17 +82,17 @@ function AdminLoginScreen() {
     e.preventDefault();
     const cleanEmail = email.trim().toLowerCase();
     if (!cleanEmail || !password) {
-      setErrorMsg('Enter your admin email and password.');
+      setErrorMsg('Enter your Super Admin email and password.');
       return;
     }
     setBusy(true);
     setErrorMsg(null);
     try {
       const profile = await signInWithEmail(cleanEmail, password);
-      if (profile.role !== 'admin') {
-        setErrorMsg('This account does not have role: "admin" in Firestore.');
+      if (!isSuperAdminEmail(profile.email || cleanEmail)) {
+        setErrorMsg('Access restricted. This account is not authorized for Super Admin access.');
       } else {
-        toast(`Signed in to Extranet as ${profile.displayName}`);
+        toast(`Signed in as ${profile.displayName}`);
       }
     } catch (err) {
       setErrorMsg(mapAuthError(err));
@@ -117,9 +129,9 @@ function AdminLoginScreen() {
             <Lock className="w-3.5 h-3.5" />
             Protected Extranet Access
           </span>
-          <h1 className="font-display text-2xl font-bold text-[#0F172A]">Admin &amp; Host Extranet</h1>
+          <h1 className="font-display text-2xl font-bold text-[#0F172A]">Super Admin Sign In</h1>
           <p className="text-sm text-[#475569]">
-            Sign in with an authorized administrator account (<code className="text-xs font-semibold">role: &quot;admin&quot;</code>) to manage reservations, rates, and listings.
+            Restricted exclusively to the verified authorized Super Admin account.
           </p>
         </div>
 
@@ -199,12 +211,118 @@ function AdminLoginScreen() {
 
         <p className="text-xs text-[#64748B] flex items-center justify-center gap-1.5 pt-2 border-t border-[#E2E8F0]">
           <ShieldCheck className="w-3.5 h-3.5 text-[#15803D]" />
-          <span>Role-verified via Firebase Authentication &amp; Cloud Firestore</span>
+          <span>Verified single-email access via Firebase Authentication</span>
         </p>
       </div>
 
       <div className="text-center text-xs text-[#94A3B8]">
-        ShortStay.com Extranet · Guests and hosts cannot access this portal without admin privileges.
+        ShortStay.com Super Admin · Guests, hosts, and other accounts are blocked by Firestore security rules.
+      </div>
+    </div>
+  );
+}
+
+function AdminVerifyEmailScreen({ email }: { email: string }) {
+  const { sendAdminVerificationEmail, reloadFirebaseUser, signOutUser, go, toast } = useApp();
+  const [busy, setBusy] = useState(false);
+  const [sent, setSent] = useState(false);
+  const [errMsg, setErrMsg] = useState<string | null>(null);
+
+  const handleSend = async () => {
+    setBusy(true);
+    setErrMsg(null);
+    try {
+      await sendAdminVerificationEmail();
+      setSent(true);
+      toast('Verification email sent — check your inbox.');
+    } catch (err) {
+      setErrMsg(err instanceof Error ? err.message : 'Could not send verification email.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRefresh = async () => {
+    setBusy(true);
+    setErrMsg(null);
+    try {
+      const ok = await reloadFirebaseUser();
+      if (ok) {
+        toast('Email verified! Opening Super Admin.');
+      } else {
+        setErrMsg('Your email is still showing as unverified. Click the link in your inbox, then try again.');
+      }
+    } catch (err) {
+      setErrMsg(err instanceof Error ? err.message : 'Could not refresh verification status.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center px-4 py-12">
+      <div className="max-w-[480px] w-full bg-white border border-[#E2E8F0] rounded-[14px] p-7 shadow-sm text-center space-y-5">
+        <div className="w-12 h-12 rounded-full bg-[#FEF3C7] text-[#92400E] flex items-center justify-center mx-auto">
+          <MailCheck className="w-6 h-6" />
+        </div>
+        <div className="space-y-1.5">
+          <div className="text-xs font-bold uppercase tracking-wider text-[#92400E]">Verification Required</div>
+          <h1 className="font-display text-2xl font-bold text-[#0F172A]">Verify your email address</h1>
+          <p className="text-sm text-[#475569] leading-relaxed">
+            You are signed in as <b className="text-[#0F172A]">{email}</b>, which is the authorized Super Admin account, but your email address has not been verified yet. Verify your email to unlock the Super Admin dashboard.
+          </p>
+        </div>
+
+        {sent && (
+          <div className="p-3 rounded-[8px] bg-[#DCFCE7] text-[#15803D] text-xs font-semibold">
+            Verification email sent to {email}. Open the link in your inbox (check spam if needed), then click refresh below.
+          </div>
+        )}
+        {errMsg && (
+          <div role="alert" className="p-3 rounded-[8px] bg-[#FDE8EB] text-[#D90429] text-xs font-semibold">
+            {errMsg}
+          </div>
+        )}
+
+        <div className="flex flex-col gap-2.5">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void handleSend()}
+            className="w-full min-h-[44px] px-4 rounded-[8px] bg-[#003B95] hover:bg-[#00296B] text-white text-sm font-semibold cursor-pointer disabled:opacity-50"
+          >
+            {busy ? 'Working…' : sent ? 'Resend verification email' : 'Send verification email'}
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void handleRefresh()}
+            className="w-full min-h-[44px] px-4 rounded-[8px] border border-[#003B95] text-[#003B95] hover:bg-[#EFF6FF] text-sm font-semibold cursor-pointer disabled:opacity-50"
+          >
+            I&apos;ve verified — refresh
+          </button>
+          <div className="flex gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={() => go('home')}
+              className="flex-1 min-h-[40px] px-4 rounded-[8px] border border-[#CBD5E1] text-xs font-semibold text-[#0F172A] cursor-pointer"
+            >
+              Back to site
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                void signOutUser().then(() => {
+                  toast('Signed out');
+                  go('home');
+                });
+              }}
+              className="flex-1 min-h-[40px] px-4 rounded-[8px] border border-[#CBD5E1] text-xs font-semibold text-[#0F172A] cursor-pointer"
+            >
+              Sign out
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   );
@@ -220,9 +338,9 @@ function AdminAccessDenied({ email }: { email: string }) {
         </div>
         <div className="space-y-1.5">
           <div className="text-xs font-bold uppercase tracking-wider text-[#D90429]">Access Denied · 403</div>
-          <h1 className="font-display text-2xl font-bold text-[#0F172A]">Administrator access required</h1>
+          <h1 className="font-display text-2xl font-bold text-[#0F172A]">Super Admin access required</h1>
           <p className="text-sm text-[#475569] leading-relaxed">
-            You are signed in as <b className="text-[#0F172A]">{email || 'an unprivileged user'}</b>. Guests and host accounts cannot view or modify ShortStay Extranet data. Only users assigned <code className="text-xs font-semibold">role: &quot;admin&quot;</code> in Firestore are permitted.
+            You are signed in as <b className="text-[#0F172A]">{email || 'an unauthorized user'}</b>. Guests, hosts, and all other accounts are not permitted to access this panel. Sign in with the verified authorized Super Admin account to continue.
           </p>
         </div>
 
@@ -243,7 +361,7 @@ function AdminAccessDenied({ email }: { email: string }) {
             }}
             className="flex-1 min-h-[44px] px-4 rounded-[8px] border border-[#CBD5E1] hover:bg-[#F8FAFC] text-sm font-semibold text-[#0F172A] cursor-pointer"
           >
-            Sign in with admin account
+            Sign in with another account
           </button>
         </div>
       </div>
@@ -259,6 +377,8 @@ export function AdminExtranetPage({ curRoute }: { curRoute: string }) {
     isFirebaseAdmin,
     adminLoading,
     adminMessages,
+    adminComplaints,
+    adminRefunds,
     refreshAdminData,
     signOutUser,
     setCurrencyModalOpen,
@@ -272,7 +392,7 @@ export function AdminExtranetPage({ curRoute }: { curRoute: string }) {
       <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center px-4">
         <div className="bg-white border border-[#E2E8F0] rounded-[12px] px-6 py-5 text-sm font-semibold text-[#475569] flex items-center gap-3 shadow-xs">
           <RefreshCw className="w-4 h-4 animate-spin text-[#003B95]" />
-          <span>Verifying Extranet credentials…</span>
+          <span>Verifying Super Admin credentials…</span>
         </div>
       </div>
     );
@@ -280,6 +400,10 @@ export function AdminExtranetPage({ curRoute }: { curRoute: string }) {
 
   if (!firebaseUser) {
     return <AdminLoginScreen />;
+  }
+
+  if (isSuperAdminEmail(firebaseUser.email) && !firebaseUser.emailVerified) {
+    return <AdminVerifyEmailScreen email={firebaseUser.email || ''} />;
   }
 
   if (!isFirebaseAdmin) {
@@ -290,17 +414,52 @@ export function AdminExtranetPage({ curRoute }: { curRoute: string }) {
   const activeNav =
     curRoute === 'admin-bookings'
       ? 'admin-reservations'
-      : curRoute === 'admin-content' || curRoute === 'admin-settings' || curRoute === 'admin-audit'
+      : curRoute === 'admin-content' || curRoute === 'admin-settings'
         ? 'admin-properties'
         : curRoute;
 
   const pendingReservations = S.bookings.filter((b) => b.status === 'pending').length;
   const unreadCount = adminMessages.filter((m) => !m.readByAdmin).length;
   const unansweredReviews = S.reviews.filter((r) => !r.reply).length;
-  const pendingPartnerApps = S.applications.filter((a) => a.status === 'pending').length;
+  const pendingPartnerApps = S.applications.filter(
+    (a) => a.status === 'pending' || a.status === 'changes_requested'
+  ).length;
+  const openComplaintsCount = adminComplaints.filter(
+    (c) => c.status === 'open' || c.status === 'in_progress'
+  ).length;
+  const pendingRefundsCount = adminRefunds.filter(
+    (r) => r.status === 'requested' || r.status === 'approved_full' || r.status === 'approved_partial'
+  ).length;
 
   const navItems: AdminNavItem[] = [
     { route: 'admin', label: 'Dashboard Overview', shortLabel: 'Home', Icon: LayoutDashboard },
+    {
+      route: 'admin-properties',
+      label: 'Listing Review & Properties',
+      shortLabel: 'Listings',
+      Icon: Building2,
+      badgeCount: pendingPartnerApps || undefined,
+    },
+    {
+      route: 'admin-complaints',
+      label: 'Complaints Desk',
+      shortLabel: 'Disputes',
+      Icon: AlertTriangle,
+      badgeCount: openComplaintsCount || undefined,
+    },
+    {
+      route: 'admin-refunds',
+      label: 'Refunds',
+      shortLabel: 'Refunds',
+      Icon: RotateCcw,
+      badgeCount: pendingRefundsCount || undefined,
+    },
+    {
+      route: 'admin-payouts',
+      label: 'Host Payouts',
+      shortLabel: 'Payouts',
+      Icon: Wallet,
+    },
     {
       route: 'admin-reservations',
       label: 'Reservations',
@@ -309,13 +468,7 @@ export function AdminExtranetPage({ curRoute }: { curRoute: string }) {
       badgeCount: pendingReservations || undefined,
     },
     { route: 'admin-calendar', label: 'Rates & Availability', shortLabel: 'Calendar', Icon: CalendarDays },
-    {
-      route: 'admin-properties',
-      label: 'Property Management',
-      shortLabel: 'Listings',
-      Icon: Building2,
-      badgeCount: pendingPartnerApps || undefined,
-    },
+    { route: 'admin-users', label: 'Users', shortLabel: 'Users', Icon: Users },
     {
       route: 'admin-inbox',
       label: 'Guest Inbox',
@@ -330,6 +483,7 @@ export function AdminExtranetPage({ curRoute }: { curRoute: string }) {
       Icon: Star,
       badgeCount: unansweredReviews || undefined,
     },
+    { route: 'admin-audit', label: 'Audit Log', shortLabel: 'Audit', Icon: ScrollText },
   ];
 
   const navigateExtranet = (routeName: string) => {
@@ -345,6 +499,16 @@ export function AdminExtranetPage({ curRoute }: { curRoute: string }) {
         return <AdminCalendar />;
       case 'admin-properties':
         return <AdminProperties />;
+      case 'admin-complaints':
+        return <AdminComplaints />;
+      case 'admin-refunds':
+        return <AdminRefunds />;
+      case 'admin-payouts':
+        return <AdminPayouts />;
+      case 'admin-users':
+        return <AdminUsers />;
+      case 'admin-audit':
+        return <AdminAuditLog />;
       case 'admin-inbox':
         return <AdminInboxReviews initialTab="inbox" />;
       case 'admin-reviews':
@@ -403,7 +567,7 @@ export function AdminExtranetPage({ curRoute }: { curRoute: string }) {
 
         <div className="p-4 border-t border-white/10 space-y-3">
           <div className="px-2 py-1.5 rounded-[8px] bg-white/5 space-y-0.5">
-            <div className="text-[10px] font-bold uppercase tracking-wider text-[#94A3B8]">Role: Admin</div>
+            <div className="text-[10px] font-bold uppercase tracking-wider text-[#94A3B8]">Super Admin</div>
             <div className="text-xs font-semibold text-white truncate">
               {firebaseUser.displayName || firebaseUser.email}
             </div>

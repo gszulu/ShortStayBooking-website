@@ -7,6 +7,7 @@ import {
   LogOut,
   MessageSquare,
   Search,
+  ShieldCheck,
   Sun,
   User,
   BookOpen,
@@ -49,9 +50,10 @@ function Header() {
     setCurrencyModalOpen,
     signOutUser,
     firebaseUser,
+    isSuperAdminSignedIn,
   } = useApp();
   const me = S.me;
-  const mineP = S.properties.filter((p) => p.hostId === 'h-vsg' || p.hostId === me.userId);
+  const mineP = S.properties.filter((p) => Boolean(me.userId) && p.hostId === me.userId);
   const currentUser = S.users.find((u) => u.id === me.userId) || S.users[0];
 
   const handleListPropertyClick = () => {
@@ -110,6 +112,16 @@ function Header() {
               <User className="w-4 h-4" />
               Account
             </a>
+            {isSuperAdminSignedIn && (
+              <button
+                type="button"
+                onClick={() => go('admin')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] bg-[#0B1F3A] text-white text-xs sm:text-sm font-semibold hover:bg-[#142F56] whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <ShieldCheck className="w-4 h-4" />
+                Super Admin
+              </button>
+            )}
           </div>
         </div>
       </header>
@@ -181,6 +193,16 @@ function Header() {
                 >
                   Host dashboard
                 </a>
+              )}
+              {isSuperAdminSignedIn && (
+                <button
+                  type="button"
+                  onClick={() => go('admin')}
+                  className="min-h-[38px] px-3 rounded-[4px] bg-[#0B1F3A] hover:bg-[#142F56] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+                >
+                  <ShieldCheck className="w-4 h-4" />
+                  <span className="hidden xs:inline sm:inline">Super Admin</span>
+                </button>
               )}
               <a
                 href="#trips"
@@ -259,7 +281,7 @@ function MobileTabBar() {
 }
 
 function Footer() {
-  const { S, resetDemo, go, setAuthIntent, firebaseUser } = useApp();
+  const { S, go, setAuthIntent, firebaseUser } = useApp();
   return (
     <footer className="bg-[#000000] text-[#EFEAE1] border-t border-[#EFEAE1]/20 mt-12 pt-10 pb-24 sm:pb-10">
       <div className="max-w-[1140px] mx-auto px-4 sm:px-6 lg:px-8">
@@ -269,7 +291,7 @@ function Footer() {
               ShortStay<span className="text-[#369BED]">.com</span>
             </h4>
             <p className="text-xs leading-relaxed text-[#EFEAE1]/70">
-              Apartments, villas and lodges across Tanzania. Pay with nTZS mobile money or card.
+              Book apartments, villas and lodges across Tanzania.
             </p>
           </div>
           <div className="space-y-1.5 text-sm">
@@ -328,10 +350,16 @@ function Footer() {
         </div>
 
         <div className="border-t border-[#EFEAE1]/20 mt-8 pt-6 flex flex-wrap items-center justify-between gap-3 text-xs text-[#EFEAE1]/60">
-          <span>© 2026 ShortStay.com · ValenSaga Investment Limited · Masaki, Dar es Salaam</span>
-          <button type="button" onClick={resetDemo} className="hover:text-[#369BED] font-semibold cursor-pointer">
-            Reset demo data
-          </button>
+          <span>© 2026 ShortStay.com · Book apartments, villas and lodges across Tanzania.</span>
+          <div className="flex items-center gap-4">
+            <button
+              type="button"
+              onClick={() => go('admin')}
+              className="hover:text-[#369BED] font-semibold cursor-pointer"
+            >
+              Admin sign in
+            </button>
+          </div>
         </div>
       </div>
     </footer>
@@ -398,6 +426,10 @@ function RouterView() {
     case 'admin-bookings':
     case 'admin-calendar':
     case 'admin-properties':
+    case 'admin-complaints':
+    case 'admin-refunds':
+    case 'admin-payouts':
+    case 'admin-users':
     case 'admin-inbox':
     case 'admin-reviews':
     case 'admin-content':
@@ -410,10 +442,19 @@ function RouterView() {
 }
 
 function AppShell() {
-  const { zone, toastMsg } = useApp();
+  const { S, zone, toastMsg } = useApp();
+  const meRec = S.me.signedIn ? S.users.find((u) => u.id === S.me.userId) : undefined;
   return (
     <div className={`min-h-screen flex flex-col bg-[#EFEAE1] text-[#000000] ${zone === 'admin' ? '' : 'pb-16 sm:pb-0'}`}>
       <Header />
+      {meRec?.suspended && (
+        <div
+          role="alert"
+          className="bg-[#991B1B] text-white px-4 py-3 text-center text-sm font-semibold"
+        >
+          Your account is suspended{meRec.suspendedReason ? `: ${meRec.suspendedReason}` : ''}. You cannot create bookings, listings, messages, reviews, complaints, or refund requests until reinstated.
+        </div>
+      )}
       <main className="flex-1">
         <RouterView />
       </main>

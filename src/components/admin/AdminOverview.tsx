@@ -17,7 +17,17 @@ import { updateApplicationStatus, updateFirestoreBookingStatus } from '../../lib
 import { fmtDate, fmtTZS } from '../ui';
 
 export function AdminOverview() {
-  const { S, today, updateState, toast, go, adminMessages, firebaseUser } = useApp();
+  const {
+    S,
+    today,
+    updateState,
+    toast,
+    go,
+    adminMessages,
+    adminComplaints,
+    adminRefunds,
+    firebaseUser,
+  } = useApp();
 
   const monthPrefix = today.slice(0, 7);
   const activeProps = S.properties.filter((p) => p.status === 'open');
@@ -44,8 +54,9 @@ export function AdminOverview() {
       if (end <= start) return sum;
       return sum + nightsBetween(start, end).length * (b.rooms || 1);
     }, 0);
-  const capacityUnitNights = Math.max(1, totalUnits * 30);
-  const occupancyPct = Math.min(100, Math.round((bookedUnitNights / capacityUnitNights) * 100));
+  const capacityUnitNights = totalUnits * 30;
+  const occupancyPct =
+    capacityUnitNights > 0 ? Math.min(100, Math.round((bookedUnitNights / capacityUnitNights) * 100)) : 0;
 
   const todaysCheckIns = S.bookings.filter(
     (b) => b.checkIn === today && (b.status === 'pending' || b.status === 'confirmed' || b.status === 'checked_in')
@@ -67,34 +78,53 @@ export function AdminOverview() {
     )
     .sort((a, b) => a.checkIn.localeCompare(b.checkIn));
   const pendingApps = S.applications.filter((a) => a.status === 'pending');
+  const openComplaints = adminComplaints.filter((c) => c.status === 'open' || c.status === 'in_progress');
+  const openRefunds = adminRefunds.filter(
+    (r) => r.status === 'requested' || r.status === 'approved_full' || r.status === 'approved_partial'
+  );
 
   const handleConfirmBooking = async (ref: string) => {
     const existing = S.bookings.find((b) => b.ref === ref);
     if (!existing) return;
+    if (existing.payment.escrow === 'unpaid') {
+      toast('Open Reservations to enter payment reference and confirm payment received.');
+      go('admin-reservations');
+      return;
+    }
     updateState((d) => {
       const target = d.bookings.find((b) => b.ref === ref);
       if (target) target.status = 'confirmed';
       audit(d, `admin:${firebaseUser?.email || 'admin'}`, 'Confirmed booking', ref);
     });
-    await updateFirestoreBookingStatus(ref, 'confirmed', existing.payment.escrow);
+    await updateFirestoreBookingStatus(ref, 'confirmed');
     toast(`Reservation ${ref} confirmed`);
   };
 
   const handleCheckInBooking = async (ref: string) => {
+    const existing = S.bookings.find((b) => b.ref === ref);
+    if (!existing || existing.status !== 'confirmed') {
+      toast('Confirm payment received before checking in.');
+      go('admin-reservations');
+      return;
+    }
     updateState((d) => {
       const target = d.bookings.find((b) => b.ref === ref);
       if (target) {
         target.status = 'checked_in';
-        target.payment.escrow = 'released';
       }
       audit(d, `admin:${firebaseUser?.email || 'admin'}`, 'Marked checked-in', ref);
     });
-    await updateFirestoreBookingStatus(ref, 'checked_in', 'released');
+    await updateFirestoreBookingStatus(ref, 'checked_in');
     toast(`${ref} marked as checked-in`);
   };
 
   const totalActionCount =
-    pendingBookings.length + unreadMessages.length + upcoming48h.length + pendingApps.length;
+    pendingBookings.length +
+    unreadMessages.length +
+    upcoming48h.length +
+    pendingApps.length +
+    openComplaints.length +
+    openRefunds.length;
 
   return (
     <div className="space-y-6">
@@ -343,6 +373,54 @@ export function AdminOverview() {
                   </div>
                 </div>
               ))}
+
+              {openComplaints.slice(0, 4).map((c) => (
+                <div key={`cmp-${c.id}`} className="p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div className="space-y-0.5 min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="px-2 py-0.5 rounded-[4px] bg-[#FCECEF] text-[#C41E3A] text-[11px] font-semibold uppercase">
+                        Complaint · {c.priority}
+                      </span>
+                      <span className="text-sm font-semibold text-[#0F172A] truncate">{c.subject}</span>
+                    </div>
+                    <div className="text-xs text-[#475569]">
+                      Booking {c.bookingRef} · {c.reporterName} ({c.reporterRole}) · payout blocked
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => go('admin-complaints')}
+                    className="min-h-[34px] px-3 rounded-[6px] bg-[#0B1F3A] text-white text-xs font-semibold cursor-pointer"
+                  >
+                    Open desk
+                  </button>
+                </div>
+              ))}
+
+              {openRefunds.slice(0, 4).map((r) => (
+                <div key={`rfd-${r.id}`} className="p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div className="space-y-0.5 min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="px-2 py-0.5 rounded-[4px] bg-[#FEF3C7] text-[#92400E] text-[11px] font-semibold uppercase">
+                        Refund · {r.status.replace('_', ' ')}
+                      </span>
+                      <span className="text-sm font-semibold text-[#0F172A] tabular-nums">
+                        {fmtTZS(r.approvedTZS || r.requestedTZS)}
+                      </span>
+                    </div>
+                    <div className="text-xs text-[#475569]">
+                      Booking {r.bookingRef} · {r.guestName} · manual settlement pending
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => go('admin-refunds')}
+                    className="min-h-[34px] px-3 rounded-[6px] border border-[#003B95] text-[#003B95] text-xs font-semibold cursor-pointer"
+                  >
+                    Review
+                  </button>
+                </div>
+              ))}
             </div>
           )}
         </section>
@@ -362,7 +440,7 @@ export function AdminOverview() {
               </span>
             </div>
             <div className="flex items-center justify-between py-1.5 border-b border-[#F1F5F9]">
-              <span className="text-[#475569]">Escrow held</span>
+              <span className="text-[#475569]">Confirmed payments (net)</span>
               <span className="font-semibold text-[#0F172A] tabular-nums">
                 {fmtTZS(
                   S.bookings
@@ -375,22 +453,40 @@ export function AdminOverview() {
               <span className="text-[#475569]">Published reviews</span>
               <span className="font-semibold text-[#0F172A] tabular-nums">{S.reviews.length}</span>
             </div>
-            <div className="flex items-center justify-between py-1.5">
+            <div className="flex items-center justify-between py-1.5 border-b border-[#F1F5F9]">
               <span className="text-[#475569]">Unanswered reviews</span>
               <span className="font-semibold text-[#B45309] tabular-nums">
                 {S.reviews.filter((r) => !r.reply).length}
               </span>
             </div>
+            <div className="flex items-center justify-between py-1.5 border-b border-[#F1F5F9]">
+              <span className="text-[#475569]">Open complaints</span>
+              <span className="font-semibold text-[#C41E3A] tabular-nums">{openComplaints.length}</span>
+            </div>
+            <div className="flex items-center justify-between py-1.5">
+              <span className="text-[#475569]">Open refund requests</span>
+              <span className="font-semibold text-[#92400E] tabular-nums">{openRefunds.length}</span>
+            </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => go('admin-inbox')}
-            className="w-full min-h-[40px] px-4 rounded-[8px] border border-[#CBD5E1] hover:bg-[#F8FAFC] text-xs font-semibold text-[#0F172A] inline-flex items-center justify-center gap-1.5 cursor-pointer"
-          >
-            <span>Open Guest Inbox &amp; Reviews</span>
-            <ArrowRight className="w-3.5 h-3.5" />
-          </button>
+          <div className="space-y-2">
+            <button
+              type="button"
+              onClick={() => go('admin-payouts')}
+              className="w-full min-h-[40px] px-4 rounded-[8px] bg-[#003B95] hover:bg-[#00296B] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <span>Manage Host Payouts</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => go('admin-audit')}
+              className="w-full min-h-[40px] px-4 rounded-[8px] border border-[#CBD5E1] hover:bg-[#F8FAFC] text-xs font-semibold text-[#0F172A] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <span>Open Audit Log</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </aside>
       </div>
     </div>

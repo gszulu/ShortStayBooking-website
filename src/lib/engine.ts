@@ -263,7 +263,7 @@ export function confirmHold(
     adults: qt.adults,
     children: qt.children,
     guest,
-    payment: { ...payment, amountTZS: qt.subtotalTZS, escrow: 'held' },
+    payment: { ...payment, amountTZS: qt.subtotalTZS, escrow: 'unpaid' },
     totalTZS: qt.subtotalTZS,
     commissionTZS: qt.commissionTZS,
     hostNetTZS: qt.hostNetTZS,
@@ -271,9 +271,10 @@ export function confirmHold(
     freeUntil: qt.freeUntil,
     nonref: qt.plan.type === 'nonref',
     pass: h.q.pass || 'night',
-    status: 'confirmed',
+    status: 'pending',
     bookedAt: nowMs,
     requests: h.q.requests || '',
+    refundedTZS: 0,
   };
   state.bookings.push(booking);
   return { ok: true as const, booking };
@@ -289,17 +290,17 @@ export function cancellationFee(b: Pick<Booking, 'bookedAt' | 'nonref' | 'checkI
 
 export function cancelBooking(state: AppState, ref: string, nowMs = Date.now(), todayIso?: string) {
   const b = state.bookings.find((x) => x.ref === ref);
-  if (!b || !['pending', 'confirmed', 'checked_in'].includes(b.status)) return { ok: false as const };
+  if (!b || !['pending', 'confirmed'].includes(b.status)) return { ok: false as const };
   const f = cancellationFee(b, nowMs, todayIso);
   const fee = Math.round((b.totalTZS * f.pct) / 100);
   b.status = 'cancelled';
   b.cancelFeeTZS = fee;
-  b.refundTZS = b.totalTZS - fee;
-  b.payment.escrow = fee ? 'part-released' : 'refunded';
+  b.refundTZS = b.payment.escrow === 'unpaid' ? 0 : b.totalTZS - fee;
+  // Never mutate escrow here — refunds are requested and decided by Super Admin only
   return { ok: true as const, fee, refund: b.refundTZS, why: f.why };
 }
 
-export function releasePayout(state: AppState, ref: string, by = 'auto'): Payout | null {
+export function releasePayout(state: AppState, ref: string, by = 'admin'): Payout | null {
   const b = state.bookings.find((x) => x.ref === ref);
   if (!b || b.payment.escrow !== 'held') return null;
   b.payment.escrow = 'released';
@@ -312,7 +313,7 @@ export function releasePayout(state: AppState, ref: string, by = 'auto'): Payout
     grossTZS: b.totalTZS,
     commissionTZS: b.commissionTZS,
     netTZS: b.hostNetTZS,
-    method: p.payout?.method || 'nTZS wallet',
+    method: p.payout?.method || 'Manual transfer',
     at: Date.now(),
     by,
   };
@@ -328,6 +329,7 @@ export function search(
   const out: { p: Property; best: QuoteResult | null; available: boolean }[] = [];
   for (const p of state.properties) {
     if (p.status !== 'open') continue;
+    if (p.approvalStatus && p.approvalStatus !== 'approved') continue;
     if (dest && !normName(p.city + p.area + p.name + p.region).includes(dest)) continue;
     const fit = p.rooms.filter((r) => r.maxGuests >= (s.adults || 1) + (s.children || []).length);
     if (!fit.length) continue;
@@ -355,10 +357,9 @@ export function search(
 
 export const reviewScore = (p: Property, state: AppState) => {
   const rs = state.reviews.filter((r) => r.propertyId === p.id);
-  const n0 = p.seedCount || 0;
-  const n = n0 + rs.length;
+  const n = rs.length;
   return n
-    ? { avg: Math.round((((p.seedScore || 0) * n0 + rs.reduce((s, r) => s + r.score, 0)) / n) * 10) / 10, n }
+    ? { avg: Math.round((rs.reduce((s, r) => s + r.score, 0) / n) * 10) / 10, n }
     : { avg: 0, n: 0 };
 };
 

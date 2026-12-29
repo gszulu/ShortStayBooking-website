@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
 import {
+  AlertTriangle,
   BookOpen,
   Gift,
   Globe,
   Heart,
   LogOut,
   MessageSquare,
+  RotateCcw,
   Share2,
   ShieldCheck,
   User,
@@ -13,8 +15,12 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { canReview, search } from '../lib/engine';
-import { createFirestoreReview } from '../lib/firestoreSync';
-import { ListingCard, SceneArtwork, fmtDate, fmtTZS } from '../components/ui';
+import {
+  createComplaintFirestore,
+  createFirestoreReview,
+  createRefundRequestFirestore,
+} from '../lib/firestoreSync';
+import { ListingCard, ModalSheet, SceneArtwork, fmtDate, fmtTZS } from '../components/ui';
 import { CURRENCIES } from '../lib/currencies';
 import { StayPassCard } from './CheckoutPages';
 
@@ -50,7 +56,7 @@ function SignedOutPrompt() {
     <div className="max-w-[520px] mx-auto px-4 py-12">
       <div className="bg-white border border-[#E2E8F0] rounded-[16px] p-10 text-center space-y-4">
         <h2 className="font-display text-2xl font-bold">Sign in to see your account</h2>
-        <p className="text-sm text-[#475569]">One account for guests and hosts. Email, phone or demo account.</p>
+        <p className="text-sm text-[#475569]">One account for guests and hosts. Sign in with email or Google.</p>
         <div className="flex items-center justify-center gap-3">
           <button
             type="button"
@@ -128,6 +134,8 @@ export function TripsPage() {
                             <span className="text-[#D90429]">Rate your stay</span>
                           ) : b.status === 'cancelled' ? (
                             <span className="text-[#475569]">Cancelled</span>
+                          ) : b.status === 'pending' || b.payment.escrow === 'unpaid' ? (
+                            <span className="text-[#92400E]">Pending payment confirmation</span>
                           ) : (
                             <span className="text-[#15803D]">Confirmed</span>
                           )}
@@ -158,7 +166,17 @@ export function TripsPage() {
 }
 
 export function TripDetailPage({ bookingRef }: { bookingRef: string }) {
-  const { S, today, updateState, toast, firebaseUser } = useApp();
+  const { S, today, updateState, toast, firebaseUser, myComplaints, myRefunds } = useApp();
+  const [complaintOpen, setComplaintOpen] = useState(false);
+  const [cmpSubject, setCmpSubject] = useState('');
+  const [cmpDesc, setCmpDesc] = useState('');
+  const [cmpBusy, setCmpBusy] = useState(false);
+  const [cmpErr, setCmpErr] = useState<string | null>(null);
+  const [refundOpen, setRefundOpen] = useState(false);
+  const [refAmount, setRefAmount] = useState('');
+  const [refReason, setRefReason] = useState('');
+  const [refBusy, setRefBusy] = useState(false);
+  const [refErr, setRefErr] = useState<string | null>(null);
   const booking = S.bookings.find((x) => x.ref === bookingRef);
 
   if (!booking) {
@@ -175,6 +193,98 @@ export function TripDetailPage({ bookingRef }: { bookingRef: string }) {
   const reviewEligible = canReview(S, bookingRef, today);
   const doneReview = S.reviews.find((r) => r.ref === bookingRef);
   const cats = ['Cleanliness', 'Comfort', 'Staff', 'Location', 'Facilities', 'Value for money'];
+  const currentUser = S.users.find((u) => u.id === S.me.userId) || S.users[0];
+  const bookingComplaints = myComplaints.filter((c) => c.bookingRef === bookingRef);
+  const bookingRefunds = myRefunds.filter((r) => r.bookingRef === bookingRef);
+  const earlierRefundedTZS = Math.max(0, Math.round(booking.refundedTZS || 0));
+  const isPaidBooking = booking.payment.escrow !== 'unpaid';
+  const maxRefundableTZS = isPaidBooking ? Math.max(0, booking.totalTZS - earlierRefundedTZS) : 0;
+
+  const submitComplaint = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!firebaseUser) {
+      setCmpErr('Please sign in first to submit a complaint.');
+      return;
+    }
+    if (!cmpSubject.trim() || !cmpDesc.trim()) {
+      setCmpErr('Enter both a subject and details.');
+      return;
+    }
+    setCmpBusy(true);
+    setCmpErr(null);
+    try {
+      await createComplaintFirestore({
+        bookingRef: booking.ref,
+        propertyId: booking.propertyId,
+        propertyName: p?.name || booking.propertyId,
+        guestUid: firebaseUser.uid,
+        hostUid: p?.hostId || '',
+        reporterUid: firebaseUser.uid,
+        reporterRole: 'guest',
+        reporterName: firebaseUser.displayName || currentUser.name,
+        subject: cmpSubject.trim(),
+        description: cmpDesc.trim(),
+      });
+      setComplaintOpen(false);
+      setCmpSubject('');
+      setCmpDesc('');
+      toast('Complaint submitted to ShortStay Support');
+    } catch (err) {
+      setCmpErr(err instanceof Error ? err.message : 'Could not submit complaint.');
+    } finally {
+      setCmpBusy(false);
+    }
+  };
+
+  const submitRefund = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!firebaseUser) {
+      setRefErr('Please sign in first to request a refund.');
+      return;
+    }
+    if (!isPaidBooking) {
+      setRefErr('Refund requests are only available for confirmed paid bookings.');
+      return;
+    }
+    const amt = Math.round(Number(refAmount) || 0);
+    if (amt <= 0 || amt > maxRefundableTZS) {
+      setRefErr(`Enter an amount between 1 and ${fmtTZS(maxRefundableTZS)}.`);
+      return;
+    }
+    if (!refReason.trim()) {
+      setRefErr('Please provide a reason for your refund request.');
+      return;
+    }
+    setRefBusy(true);
+    setRefErr(null);
+    try {
+      await createRefundRequestFirestore({
+        bookingRef: booking.ref,
+        propertyId: booking.propertyId,
+        propertyName: p?.name || booking.propertyId,
+        guestUid: firebaseUser.uid,
+        guestName: firebaseUser.displayName || currentUser.name,
+        hostUid: p?.hostId || '',
+        paidTZS: booking.totalTZS,
+        earlierRefundedTZS,
+        requestedTZS: amt,
+        reason: refReason.trim(),
+      });
+      setRefundOpen(false);
+      setRefAmount('');
+      setRefReason('');
+      toast('Refund request sent for Super Admin review');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not request refund.';
+      setRefErr(
+        msg.toLowerCase().includes('permission')
+          ? 'This booking is not yet synced as a live Firestore record under your account, so a refund request cannot be filed online.'
+          : msg
+      );
+    } finally {
+      setRefBusy(false);
+    }
+  };
 
   const submitReview = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -270,8 +380,153 @@ export function TripDetailPage({ bookingRef }: { bookingRef: string }) {
               )}
             </div>
           )}
+
+          <div className="mt-4 bg-white border border-[#E2E8F0] rounded-[24px] p-6 space-y-3">
+            <h3 className="font-display text-lg font-semibold">Support &amp; refunds</h3>
+            <p className="text-xs text-[#475569]">
+              Report an issue with this stay or request a manual refund review. Refund requests are capped at your
+              remaining refundable balance ({fmtTZS(maxRefundableTZS)}).
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setCmpErr(null);
+                  setComplaintOpen(true);
+                }}
+                className="min-h-[38px] px-4 rounded-full border border-[#E2E8F0] text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:bg-[#F8FAFC]"
+              >
+                <AlertTriangle className="w-4 h-4 text-[#D97706]" />
+                Submit complaint
+              </button>
+              <button
+                type="button"
+                disabled={maxRefundableTZS <= 0}
+                onClick={() => {
+                  setRefErr(null);
+                  setRefAmount(String(maxRefundableTZS));
+                  setRefundOpen(true);
+                }}
+                className="min-h-[38px] px-4 rounded-full border border-[#E2E8F0] text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:bg-[#F8FAFC] disabled:opacity-50"
+              >
+                <RotateCcw className="w-4 h-4 text-[#006CE4]" />
+                Request refund
+              </button>
+            </div>
+
+            {bookingComplaints.length > 0 && (
+              <div className="pt-2 border-t border-[#F1F5F9] space-y-1.5">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-[#475569]">Your complaints</div>
+                {bookingComplaints.map((c) => (
+                  <div key={c.id} className="text-xs p-2.5 rounded-[10px] bg-[#F8FAFC] border border-[#E2E8F0] flex items-center justify-between gap-2">
+                    <span className="font-semibold truncate">{c.subject}</span>
+                    <span className="uppercase font-bold text-[10px] px-2 py-0.5 rounded bg-white border border-[#E2E8F0]">
+                      {c.status.replace('_', ' ')}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {bookingRefunds.length > 0 && (
+              <div className="pt-2 border-t border-[#F1F5F9] space-y-1.5">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-[#475569]">Your refund requests</div>
+                {bookingRefunds.map((r) => (
+                  <div key={r.id} className="text-xs p-2.5 rounded-[10px] bg-[#F8FAFC] border border-[#E2E8F0] space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold tabular-nums">
+                        {fmtTZS(r.approvedTZS || r.requestedTZS)}
+                      </span>
+                      <span className="uppercase font-bold text-[10px] px-2 py-0.5 rounded bg-white border border-[#E2E8F0]">
+                        {r.status.replace('_', ' ')}
+                      </span>
+                    </div>
+                    {r.adminReason && <div className="text-[#475569]">Admin note: {r.adminReason}</div>}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       </div>
+
+      <ModalSheet open={complaintOpen} onClose={() => setComplaintOpen(false)} title="Submit a complaint">
+        <form onSubmit={submitComplaint} className="space-y-3">
+          {cmpErr && <div className="p-2.5 rounded-[10px] bg-[#FCECEF] text-[#C41E3A] text-xs font-semibold">{cmpErr}</div>}
+          <label className="flex flex-col gap-1">
+            <span className="text-xs font-bold uppercase text-[#475569]">Subject</span>
+            <input
+              required
+              maxLength={120}
+              value={cmpSubject}
+              onChange={(e) => setCmpSubject(e.target.value)}
+              placeholder="e.g. Check-in access issue"
+              className="min-h-[42px] px-3 rounded-[10px] border border-[#E2E8F0] text-sm"
+            />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-xs font-bold uppercase text-[#475569]">Details</span>
+            <textarea
+              required
+              maxLength={2000}
+              value={cmpDesc}
+              onChange={(e) => setCmpDesc(e.target.value)}
+              placeholder="Describe what happened for booking reference and review."
+              className="min-h-[100px] p-3 rounded-[10px] border border-[#E2E8F0] text-sm"
+            />
+          </label>
+          <div className="flex gap-2 pt-1">
+            <button type="button" onClick={() => setComplaintOpen(false)} className="flex-1 min-h-[40px] rounded-full border border-[#E2E8F0] text-sm font-semibold cursor-pointer">
+              Cancel
+            </button>
+            <button type="submit" disabled={cmpBusy} className="flex-1 min-h-[40px] rounded-full bg-[#0B1F3A] text-white text-sm font-semibold cursor-pointer disabled:opacity-50">
+              {cmpBusy ? 'Submitting…' : 'Submit'}
+            </button>
+          </div>
+        </form>
+      </ModalSheet>
+
+      <ModalSheet open={refundOpen} onClose={() => setRefundOpen(false)} title="Request a refund">
+        <form onSubmit={submitRefund} className="space-y-3">
+          <div className="p-2.5 rounded-[10px] bg-[#FEF3C7] text-[#92400E] text-xs">
+            Manual settlement only — no live payment provider is connected. Approved refunds are processed manually outside this app.
+          </div>
+          {refErr && <div className="p-2.5 rounded-[10px] bg-[#FCECEF] text-[#C41E3A] text-xs font-semibold">{refErr}</div>}
+          <label className="flex flex-col gap-1">
+            <span className="text-xs font-bold uppercase text-[#475569]">
+              Amount (TZS) · max {fmtTZS(maxRefundableTZS)}
+            </span>
+            <input
+              type="number"
+              required
+              min={1}
+              max={maxRefundableTZS}
+              value={refAmount}
+              onChange={(e) => setRefAmount(e.target.value)}
+              className="min-h-[42px] px-3 rounded-[10px] border border-[#E2E8F0] text-sm tabular-nums"
+            />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-xs font-bold uppercase text-[#475569]">Reason</span>
+            <textarea
+              required
+              maxLength={1000}
+              value={refReason}
+              onChange={(e) => setRefReason(e.target.value)}
+              placeholder="Explain why you are requesting this refund."
+              className="min-h-[90px] p-3 rounded-[10px] border border-[#E2E8F0] text-sm"
+            />
+          </label>
+          <div className="flex gap-2 pt-1">
+            <button type="button" onClick={() => setRefundOpen(false)} className="flex-1 min-h-[40px] rounded-full border border-[#E2E8F0] text-sm font-semibold cursor-pointer">
+              Cancel
+            </button>
+            <button type="submit" disabled={refBusy} className="flex-1 min-h-[40px] rounded-full bg-[#006CE4] text-white text-sm font-semibold cursor-pointer disabled:opacity-50">
+              {refBusy ? 'Sending…' : 'Send request'}
+            </button>
+          </div>
+        </form>
+      </ModalSheet>
     </div>
   );
 }
@@ -281,11 +536,12 @@ export function WishlistPage() {
   const savedProps = S.wishlist.map((id) => S.properties.find((p) => p.id === id)).filter(Boolean);
 
   const shareList = async () => {
+    const url = `${window.location.origin}/#wishlist`;
     try {
-      await navigator.clipboard.writeText('https://shortstay.com/lists/amina-saved');
-      toast('List link copied');
+      await navigator.clipboard.writeText(url);
+      toast('Saved list link copied');
     } catch {
-      toast('shortstay.com/lists/amina-saved');
+      toast(url);
     }
   };
 
@@ -432,7 +688,7 @@ export function GuestMessagesPage() {
 }
 
 export function ProfilePage() {
-  const { S, today, updateState, go, toast, signOutUser, syncProfilePatch } = useApp();
+  const { S, today, updateState, go, toast, signOutUser, syncProfilePatch, isSuperAdminSignedIn } = useApp();
   if (!S.me.signedIn) return <SignedOutPrompt />;
 
   const u = S.users.find((x) => x.id === S.me.userId) || S.users[0];
@@ -497,7 +753,7 @@ export function ProfilePage() {
             M-Pesa {u.phone?.slice(0, 8)} ••• {u.phone?.slice(-3)}
           </p>
           <p className="text-xs text-[#475569]">
-            Held by the payment provider (Neda Labs / DPO). ShortStay never stores card numbers or PINs.
+            Payments are coordinated manually after booking request review. ShortStay never stores card numbers or PINs.
           </p>
         </div>
 
@@ -573,6 +829,25 @@ export function ProfilePage() {
             </button>
           )}
         </div>
+
+        {isSuperAdminSignedIn && (
+          <div className="bg-[#0B1F3A] text-white rounded-[24px] p-6 space-y-3">
+            <h3 className="font-display text-xl font-semibold flex items-center gap-2">
+              <ShieldCheck className="w-5 h-5 text-[#369BED]" />
+              Super Admin
+            </h3>
+            <p className="text-sm text-white/75">
+              Open the platform review queue, complaints desk, refunds, payouts, users, and audit log.
+            </p>
+            <button
+              type="button"
+              onClick={() => go('admin')}
+              className="inline-flex items-center min-h-[40px] px-5 rounded-[8px] bg-[#369BED] text-[#0B1F3A] font-semibold text-sm cursor-pointer"
+            >
+              Open Super Admin dashboard
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
