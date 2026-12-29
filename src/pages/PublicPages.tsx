@@ -34,6 +34,7 @@ import { formatCurrencyValue } from '../lib/currencies';
 import { t } from '../lib/i18n';
 import type { PropertyType, Vibe } from '../types/shortstay';
 import { SearchBar, guestsLabel } from '../components/SearchBar';
+import { PinMap, PriceMap } from '../components/GoogleMaps';
 import {
   ListingCard,
   ModalSheet,
@@ -287,6 +288,7 @@ export function SearchPage() {
   const [minScore, setMinScore] = useState(0);
   const [sort, setSort] = useState<'rec' | 'low' | 'score'>('rec');
   const [mapMode, setMapMode] = useState(false);
+  const [mapPick, setMapPick] = useState<string | null>(null);
   const [refineOpen, setRefineOpen] = useState(false);
 
   const hasFac = (p: (typeof S.properties)[number], word: string) =>
@@ -437,6 +439,10 @@ export function SearchPage() {
   const cy = (y0 + y1) / 2;
   const mapX = (lng: number) => W / 2 + (lng - cx) * scale;
   const mapY = (lat: number) => H / 2 - (lat - cy) * scale;
+  const pinLabel = (best: (typeof rows)[number]['best']) =>
+    best ? formatCurrencyValue(best.subtotalUSD / best.nights, S.me.currency, S.config.fx) : 'Full';
+  const picked = rows.find((r) => r.p.id === mapPick);
+  const pickedScore = picked ? reviewScore(picked.p, S) : null;
 
   return (
     <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-6">
@@ -510,94 +516,137 @@ export function SearchPage() {
 
           {mapMode ? (
             <div className="space-y-2">
-              <div className="rounded-[24px] border border-[#DBD6CE] overflow-hidden bg-[#CFE8F3] h-[460px]">
-                <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-full" role="img" aria-label="Map of search results">
-                  <rect width={W} height={H} fill="#CFE8F3" />
-                  <polygon
-                    points={[
-                      [30.5, -1],
-                      [33.9, -1],
-                      [37.6, -3],
-                      [39.2, -4.7],
-                      [38.8, -6],
-                      [39.3, -6.8],
-                      [39.5, -8],
-                      [39.4, -9.3],
-                      [40.4, -10.4],
-                      [37.5, -11.6],
-                      [35, -11.5],
-                      [34.6, -9.6],
-                      [33, -9.4],
-                      [32.9, -8.9],
-                      [31, -8.6],
-                      [30.5, -7.8],
-                      [29.6, -6],
-                      [29.4, -4.4],
-                      [30.7, -3.4],
-                      [30.5, -2.4],
-                    ]
-                      .map(([x, y]) => `${mapX(x).toFixed(1)},${mapY(y).toFixed(1)}`)
-                      .join(' ')}
-                    fill="#F3EFE4"
-                    stroke="#94A3B8"
-                  />
-                  <polygon
-                    points={[
-                      [39.2, -5.72],
-                      [39.38, -5.85],
-                      [39.55, -6.3],
-                      [39.5, -6.45],
-                      [39.3, -6.3],
-                      [39.18, -6.05],
-                    ]
-                      .map(([x, y]) => `${mapX(x).toFixed(1)},${mapY(y).toFixed(1)}`)
-                      .join(' ')}
-                    fill="#F3EFE4"
-                    stroke="#94A3B8"
-                  />
-                  {rows.map((r) => {
-                    const x = mapX(r.p.lng);
-                    const y = mapY(r.p.lat);
-                    const label = r.best
-                      ? formatCurrencyValue(r.best.subtotalUSD / r.best.nights, S.me.currency, S.config.fx)
-                      : 'Full';
-                    const bw = label.length * 8 + 20;
-                    return (
-                      <g
-                        key={r.p.id}
-                        onClick={() => go(`stay-${r.p.id}`)}
-                        className="cursor-pointer"
-                        role="link"
-                        tabIndex={0}
-                      >
-                        <rect
-                          x={x - bw / 2}
-                          y={y - 34}
-                          width={bw}
-                          height={26}
-                          rx={13}
-                          fill={r.best ? '#000000' : '#94A3B8'}
+              <div className="relative rounded-[24px] border border-[#DBD6CE] overflow-hidden bg-[#CFE8F3] h-[460px] lg:h-[600px]">
+                <PriceMap
+                  pins={rows.map((r) => ({
+                    id: r.p.id,
+                    lat: r.p.lat,
+                    lng: r.p.lng,
+                    label: pinLabel(r.best),
+                    title: r.p.name,
+                    available: !!r.best,
+                  }))}
+                  selectedId={mapPick}
+                  onSelect={setMapPick}
+                  fallback={
+                      <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-full" role="img" aria-label="Map of search results">
+                        <rect width={W} height={H} fill="#CFE8F3" />
+                        <polygon
+                          points={[
+                            [30.5, -1],
+                            [33.9, -1],
+                            [37.6, -3],
+                            [39.2, -4.7],
+                            [38.8, -6],
+                            [39.3, -6.8],
+                            [39.5, -8],
+                            [39.4, -9.3],
+                            [40.4, -10.4],
+                            [37.5, -11.6],
+                            [35, -11.5],
+                            [34.6, -9.6],
+                            [33, -9.4],
+                            [32.9, -8.9],
+                            [31, -8.6],
+                            [30.5, -7.8],
+                            [29.6, -6],
+                            [29.4, -4.4],
+                            [30.7, -3.4],
+                            [30.5, -2.4],
+                          ]
+                            .map(([x, y]) => `${mapX(x).toFixed(1)},${mapY(y).toFixed(1)}`)
+                            .join(' ')}
+                          fill="#F3EFE4"
+                          stroke="#94A3B8"
                         />
-                        <path d={`M${x - 5} ${y - 9}l5 7 5-7`} fill={r.best ? '#000000' : '#94A3B8'} />
-                        <text
-                          x={x}
-                          y={y - 16}
-                          fill="#fff"
-                          textAnchor="middle"
-                          fontFamily="Outfit"
-                          fontWeight="700"
-                          fontSize="13"
-                        >
-                          {label}
-                        </text>
-                      </g>
-                    );
-                  })}
-                </svg>
+                        <polygon
+                          points={[
+                            [39.2, -5.72],
+                            [39.38, -5.85],
+                            [39.55, -6.3],
+                            [39.5, -6.45],
+                            [39.3, -6.3],
+                            [39.18, -6.05],
+                          ]
+                            .map(([x, y]) => `${mapX(x).toFixed(1)},${mapY(y).toFixed(1)}`)
+                            .join(' ')}
+                          fill="#F3EFE4"
+                          stroke="#94A3B8"
+                        />
+                        {rows.map((r) => {
+                          const x = mapX(r.p.lng);
+                          const y = mapY(r.p.lat);
+                          const label = r.best
+                            ? formatCurrencyValue(r.best.subtotalUSD / r.best.nights, S.me.currency, S.config.fx)
+                            : 'Full';
+                          const bw = label.length * 8 + 20;
+                          return (
+                            <g
+                              key={r.p.id}
+                              onClick={() => go(`stay-${r.p.id}`)}
+                              className="cursor-pointer"
+                              role="link"
+                              tabIndex={0}
+                            >
+                              <rect
+                                x={x - bw / 2}
+                                y={y - 34}
+                                width={bw}
+                                height={26}
+                                rx={13}
+                                fill={r.best ? '#000000' : '#94A3B8'}
+                              />
+                              <path d={`M${x - 5} ${y - 9}l5 7 5-7`} fill={r.best ? '#000000' : '#94A3B8'} />
+                              <text
+                                x={x}
+                                y={y - 16}
+                                fill="#fff"
+                                textAnchor="middle"
+                                fontFamily="Outfit"
+                                fontWeight="700"
+                                fontSize="13"
+                              >
+                                {label}
+                              </text>
+                            </g>
+                          );
+                        })}
+                      </svg>
+                  }
+                />
+                {picked && pickedScore && (
+                  <div className="absolute left-3 right-3 bottom-8 sm:right-auto sm:w-[340px] bg-white rounded-[16px] shadow-lg p-3 flex gap-3">
+                    <a
+                      href={`#stay-${picked.p.id}`}
+                      className="block relative w-24 h-24 shrink-0 rounded-[12px] overflow-hidden bg-[#EFEAE1]"
+                    >
+                      <SceneArtwork vibe={picked.p.vibe} palette={picked.p.palette} variant={0} />
+                    </a>
+                    <div className="min-w-0 flex-1 space-y-1 pr-6">
+                      <a href={`#stay-${picked.p.id}`} className="block font-display font-semibold leading-tight hover:underline">
+                        {picked.p.name}
+                      </a>
+                      <div className="text-xs text-[#5A6472]">
+                        {picked.p.area}, {picked.p.city}
+                      </div>
+                      <div className="text-xs font-semibold">
+                        {pickedScore.n ? `${pickedScore.avg.toFixed(1)} · ${pickedScore.n} reviews` : 'New'}
+                      </div>
+                      <div className="text-sm font-bold">
+                        {picked.best ? `${pinLabel(picked.best)} / night` : 'Sold out for your dates'}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setMapPick(null)}
+                      aria-label="Close"
+                      className="absolute right-1 top-1 p-2 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                )}
               </div>
-              <p className="text-xs text-[#5A6472]">
-                Schematic map view. Production integrates Google Maps JavaScript API with live price pins.
-              </p>
             </div>
           ) : rows.length > 0 ? (
             <div className="space-y-4">
@@ -748,6 +797,21 @@ export function SearchPage() {
           Show {rows.length} results
         </button>
       </ModalSheet>
+    </div>
+  );
+}
+
+function PinMapBox({ lat, lng, title }: { lat: number; lng: number; title: string }) {
+  return (
+    <div className="h-[320px] rounded-[20px] border border-[#DBD6CE] overflow-hidden bg-[#E6F3FD]">
+      <PinMap
+        lat={lat}
+        lng={lng}
+        title={title}
+        fallback={
+          <div className="h-full flex items-center justify-center text-sm text-[#5A6472]">Map unavailable right now</div>
+        }
+      />
     </div>
   );
 }
@@ -1284,6 +1348,24 @@ export function PropertyPage({ id }: { id: string }) {
               <span className="tabular-nums">
                 {p.lat.toFixed(5)}, {p.lng.toFixed(5)}
               </span>
+            </div>
+
+            <div className="space-y-2">
+              <h3 className="font-display text-xl font-semibold">Where you’ll be</h3>
+              <p className="text-sm text-[#5A6472] flex flex-wrap items-center gap-x-2">
+                <span>
+                  {p.area}, {p.city}
+                </span>
+                <a
+                  href={`https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lng}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="font-semibold text-[#1B6EB5] hover:underline"
+                >
+                  Open in Google Maps
+                </a>
+              </p>
+              <PinMapBox lat={p.lat} lng={p.lng} title={p.name} />
             </div>
           </section>
         </div>

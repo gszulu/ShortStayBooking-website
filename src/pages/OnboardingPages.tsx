@@ -26,6 +26,7 @@ import {
 } from '../lib/firestoreSync';
 import type { OnboardingDraft } from '../types/shortstay';
 import { ModalSheet, SceneArtwork, fmtTZS, fmtUSD2 } from '../components/ui';
+import { PinMap } from '../components/GoogleMaps';
 
 const STAGES = [
   'Basic information',
@@ -795,37 +796,49 @@ export function HostOnboardingPage() {
 
             <div className="space-y-2">
               <div className="rounded-[20px] border border-[#E2E8F0] h-[300px] overflow-hidden bg-[#E8F1E4]">
-                <svg
-                  ref={pinSvgRef}
-                  viewBox="0 0 400 300"
-                  className="w-full h-full cursor-crosshair"
-                  onClick={(e) => {
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    const x = ((e.clientX - rect.left) / rect.width - 0.5) * 0.03;
-                    const y = -((e.clientY - rect.top) / rect.height - 0.5) * 0.025;
+                <PinMap
+                  lat={d.lat}
+                  lng={d.lng}
+                  title="Your property"
+                  onMove={(lat, lng) =>
                     patchDraft((draft) => {
-                      draft.lng = Number(((draft._cx ?? draft.lng) + x).toFixed(5));
-                      draft.lat = Number(((draft._cy ?? draft.lat) + y).toFixed(5));
-                    });
-                  }}
-                >
-                  <rect width="400" height="300" fill="#E8F1E4" />
-                  <rect x="320" y="0" width="80" height="300" fill="#BFE0EE" />
-                  <line x1="0" y1="90" x2="320" y2="110" stroke="#fff" strokeWidth="6" />
-                  <line x1="0" y1="210" x2="320" y2="190" stroke="#fff" strokeWidth="6" />
-                  <line x1="140" y1="0" x2="110" y2="300" stroke="#fff" strokeWidth="5" />
-                  <text x="330" y="24" fontSize="11" fill="#3b6b85">
-                    Indian Ocean
-                  </text>
-                  <g transform="translate(200,150)">
-                    <path d="M0 0c-10-14-16-22-16-30a16 16 0 0 1 32 0c0 8-6 16-16 30Z" fill="#D90429" />
-                    <circle cx="0" cy="-30" r="6" fill="#fff" />
-                  </g>
-                </svg>
+                      draft.lat = lat;
+                      draft.lng = lng;
+                    })
+                  }
+                  fallback={
+                    <svg
+                      ref={pinSvgRef}
+                      viewBox="0 0 400 300"
+                      className="w-full h-full cursor-crosshair"
+                      onClick={(e) => {
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const x = ((e.clientX - rect.left) / rect.width - 0.5) * 0.03;
+                        const y = -((e.clientY - rect.top) / rect.height - 0.5) * 0.025;
+                        patchDraft((draft) => {
+                          draft.lng = Number(((draft._cx ?? draft.lng) + x).toFixed(5));
+                          draft.lat = Number(((draft._cy ?? draft.lat) + y).toFixed(5));
+                        });
+                      }}
+                    >
+                      <rect width="400" height="300" fill="#E8F1E4" />
+                      <rect x="320" y="0" width="80" height="300" fill="#BFE0EE" />
+                      <line x1="0" y1="90" x2="320" y2="110" stroke="#fff" strokeWidth="6" />
+                      <line x1="0" y1="210" x2="320" y2="190" stroke="#fff" strokeWidth="6" />
+                      <line x1="140" y1="0" x2="110" y2="300" stroke="#fff" strokeWidth="5" />
+                      <text x="330" y="24" fontSize="11" fill="#3b6b85">
+                        Indian Ocean
+                      </text>
+                      <g transform="translate(200,150)">
+                        <path d="M0 0c-10-14-16-22-16-30a16 16 0 0 1 32 0c0 8-6 16-16 30Z" fill="#D90429" />
+                        <circle cx="0" cy="-30" r="6" fill="#fff" />
+                      </g>
+                    </svg>
+                  }
+                />
               </div>
               <p className="text-xs text-[#475569] tabular-nums">
-                Click the map to adjust the pin. {d.lat.toFixed(5)}, {d.lng.toFixed(5)} · Production: Google Maps +
-                Places Autocomplete limited to TZ.
+                Click the map or drag the pin to your property. {d.lat.toFixed(5)}, {d.lng.toFixed(5)}
               </p>
             </div>
           </div>
