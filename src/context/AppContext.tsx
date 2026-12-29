@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 import {
   createUserWithEmailAndPassword,
   onAuthStateChanged,
+  sendEmailVerification,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
@@ -548,6 +549,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       hostActivated: activateHost,
     });
     applyProfileToState(cred.user, profile, activateHost);
+    void sendEmailVerification(cred.user).then(() => toast('Check your email for a link to verify your account.'), (err) => console.error('Verification email failed', err));
     return profile;
   };
 
