@@ -60,6 +60,13 @@ const MARKET: Record<string, [number, number, number]> = {
   default: [25, 45, 95],
 };
 
+const BED_TYPES = [
+  ['king', 'king beds'],
+  ['queen', 'queen beds'],
+  ['double', 'double beds'],
+  ['single', 'single beds'],
+] as const;
+
 export const createBlankDraft = (): OnboardingDraft => ({
   i: 0,
   category: '',
@@ -70,7 +77,7 @@ export const createBlankDraft = (): OnboardingDraft => ({
   postcode: '',
   lat: -6.7545,
   lng: 39.2765,
-  bedrooms: [{ double: 1, single: 0 }],
+  bedrooms: [{ king: 0, queen: 0, double: 1, single: 0 }],
   living: 0,
   guests: 2,
   excludeInfants: true,
@@ -853,33 +860,22 @@ export function HostOnboardingPage() {
                 className="bg-white border border-[#E2E8F0] rounded-[18px] p-4 flex flex-wrap items-center justify-between gap-3"
               >
                 <b>Bedroom {idx + 1}</b>
-                <div className="flex items-center gap-4 text-sm">
-                  <label className="inline-flex items-center gap-2">
-                    double beds
-                    <input
-                      type="number"
-                      min={0}
-                      max={6}
-                      value={b.double}
-                      onChange={(e) =>
-                        patchDraft((draft) => (draft.bedrooms[idx].double = Number(e.target.value)))
-                      }
-                      className="w-16 h-9 px-2 rounded-[10px] border border-[#E2E8F0]"
-                    />
-                  </label>
-                  <label className="inline-flex items-center gap-2">
-                    single beds
-                    <input
-                      type="number"
-                      min={0}
-                      max={6}
-                      value={b.single}
-                      onChange={(e) =>
-                        patchDraft((draft) => (draft.bedrooms[idx].single = Number(e.target.value)))
-                      }
-                      className="w-16 h-9 px-2 rounded-[10px] border border-[#E2E8F0]"
-                    />
-                  </label>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+                  {BED_TYPES.map(([key, label]) => (
+                    <label key={key} className="inline-flex items-center gap-2">
+                      {label}
+                      <input
+                        type="number"
+                        min={0}
+                        max={6}
+                        value={b[key] ?? 0}
+                        onChange={(e) =>
+                          patchDraft((draft) => (draft.bedrooms[idx][key] = Number(e.target.value)))
+                        }
+                        className="w-16 h-9 px-2 rounded-[10px] border border-[#E2E8F0]"
+                      />
+                    </label>
+                  ))}
                   {idx > 0 && (
                     <button
                       type="button"
@@ -894,7 +890,7 @@ export function HostOnboardingPage() {
             ))}
             <button
               type="button"
-              onClick={() => patchDraft((draft) => draft.bedrooms.push({ double: 1, single: 0 }))}
+              onClick={() => patchDraft((draft) => draft.bedrooms.push({ king: 0, queen: 0, double: 1, single: 0 }))}
               className="min-h-[38px] px-4 rounded-full bg-[#FDE8EB] text-[#D90429] text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
             >
               <Plus className="w-4 h-4" />

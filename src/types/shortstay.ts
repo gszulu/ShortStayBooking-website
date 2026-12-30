@@ -398,7 +398,7 @@ export interface OnboardingDraft {
   postcode: string;
   lat: number;
   lng: number;
-  bedrooms: { double: number; single: number }[];
+  bedrooms: { king?: number; queen?: number; double: number; single: number }[];
   living: number;
   guests: number;
   excludeInfants: boolean;
