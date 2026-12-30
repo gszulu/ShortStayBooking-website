@@ -27,7 +27,7 @@ import {
 } from '../lib/engine';
 import { createFirestoreBooking, updateFirestoreBookingStatus } from '../lib/firestoreSync';
 import type { Booking } from '../types/shortstay';
-import { ModalSheet, SceneArtwork, fmtDate, fmtTZS, fmtUSD2 } from '../components/ui';
+import { ModalSheet, PropertyPhoto, fmtDate, fmtTZS, fmtUSD2 } from '../components/ui';
 
 const STEPS = ['Your selection', 'Your details', 'Final step: request', 'Done'];
 const METHODS = [
@@ -815,7 +815,7 @@ export function CheckoutPage() {
         <aside className="bg-white border-2 border-[#DBD6CE] rounded-[20px] p-5 space-y-4 lg:sticky lg:top-24 order-first lg:order-last shadow-xs">
           <div className="flex gap-3 items-start">
             <div className="w-24 aspect-[4/3] rounded-[12px] overflow-hidden shrink-0 bg-[#EFEAE1]">
-              <SceneArtwork vibe={p.vibe} palette={p.palette} variant={0} />
+              <PropertyPhoto p={p} />
             </div>
             <div>
               <div className="font-display font-bold text-base text-[#000000]">{p.name}</div>

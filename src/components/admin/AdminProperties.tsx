@@ -32,7 +32,7 @@ import type {
   PropertyType,
   Vibe,
 } from '../../types/shortstay';
-import { ModalSheet, SceneArtwork, fmtDate, fmtUSD2 } from '../ui';
+import { ModalSheet, PropertyPhoto, fmtDate, fmtUSD2 } from '../ui';
 
 const AMENITY_OPTIONS = [
   'Free WiFi',
@@ -89,23 +89,6 @@ function emptyPropertyForm(): PropertyFormState {
     imageUrls: [],
     status: 'open',
   };
-}
-
-function PropertyThumbnail({ prop }: { prop: Property }) {
-  const [imgErr, setImgErr] = useState(false);
-  const firstImg = prop.imageUrls && prop.imageUrls[0];
-  if (firstImg && !imgErr && isSafeImageUrl(firstImg)) {
-    return (
-      <img
-        src={firstImg}
-        alt={prop.name}
-        referrerPolicy="no-referrer"
-        onError={() => setImgErr(true)}
-        className="w-full h-full object-cover"
-      />
-    );
-  }
-  return <SceneArtwork vibe={prop.vibe} palette={prop.palette} variant={0} />;
 }
 
 export function AdminProperties() {
@@ -886,7 +869,7 @@ export function AdminProperties() {
                 className="bg-white border border-[#E2E8F0] rounded-[12px] overflow-hidden shadow-xs flex flex-col"
               >
                 <div className="relative aspect-[16/9] bg-[#F1F5F9]">
-                  <PropertyThumbnail prop={p} />
+                  <PropertyPhoto p={p} />
                   <span
                     className={`absolute top-3 left-3 px-2.5 py-0.5 rounded-[6px] text-xs font-semibold ${
                       isOpen ? 'bg-[#DCFCE7] text-[#15803D]' : 'bg-[#F1F5F9] text-[#475569]'
