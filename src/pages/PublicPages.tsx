@@ -39,6 +39,7 @@ import {
   ListingCard,
   ModalSheet,
   MoneyDisplay,
+  PropertyPhoto,
   SceneArtwork,
   fmtDate,
   fmtUSD2,
@@ -620,7 +621,13 @@ export function SearchPage() {
                       href={`#stay-${picked.p.id}`}
                       className="block relative w-24 h-24 shrink-0 rounded-[12px] overflow-hidden bg-[#EFEAE1]"
                     >
-                      <SceneArtwork vibe={picked.p.vibe} palette={picked.p.palette} variant={0} />
+                      <PropertyPhoto
+                        src={picked.p.imageUrls?.[0]}
+                        alt={picked.p.name}
+                        vibe={picked.p.vibe}
+                        palette={picked.p.palette}
+                        variant={0}
+                      />
                     </a>
                     <div className="min-w-0 flex-1 space-y-1 pr-6">
                       <a href={`#stay-${picked.p.id}`} className="block font-display font-semibold leading-tight hover:underline">
@@ -663,7 +670,13 @@ export function SearchPage() {
                       href={`#stay-${p.id}`}
                       className="block relative aspect-[4/3] rounded-[16px] overflow-hidden bg-[#EFEAE1]"
                     >
-                      <SceneArtwork vibe={p.vibe} palette={p.palette} variant={0} />
+                      <PropertyPhoto
+                        src={p.imageUrls?.[0]}
+                        alt={p.name}
+                        vibe={p.vibe}
+                        palette={p.palette}
+                        variant={0}
+                      />
                       <span className="absolute left-3 top-3 px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#000000] text-[#EFEAE1]">
                         {p.type}
                       </span>
@@ -983,11 +996,23 @@ export function PropertyPage({ id }: { id: string }) {
 
         <div className="grid grid-cols-2 lg:grid-cols-4 lg:grid-rows-2 gap-2 mt-4 h-[280px] sm:h-[380px] lg:h-[440px]">
           <div className="col-span-2 lg:row-span-2 relative rounded-[16px] overflow-hidden bg-[#EFEAE1]">
-            <SceneArtwork vibe={p.vibe} palette={p.palette} variant={0} />
+            <PropertyPhoto
+              src={p.imageUrls?.[0]}
+              alt={`${p.name} – photo 1`}
+              vibe={p.vibe}
+              palette={p.palette}
+              variant={0}
+            />
           </div>
           {[1, 2, 3].map((v) => (
             <div key={v} className="hidden lg:block relative rounded-[16px] overflow-hidden bg-[#EFEAE1]">
-              <SceneArtwork vibe={p.vibe} palette={p.palette} variant={v} />
+              <PropertyPhoto
+                src={p.imageUrls?.[v]}
+                alt={`${p.name} – photo ${v + 1}`}
+                vibe={p.vibe}
+                palette={p.palette}
+                variant={v}
+              />
             </div>
           ))}
           <button
@@ -995,7 +1020,13 @@ export function PropertyPage({ id }: { id: string }) {
             onClick={() => setGalleryOpen(true)}
             className="col-span-2 lg:col-span-1 relative rounded-[16px] overflow-hidden bg-[#EFEAE1] cursor-pointer group"
           >
-            <SceneArtwork vibe={p.vibe} palette={p.palette} variant={4} />
+            <PropertyPhoto
+              src={p.imageUrls?.[4]}
+              alt={`${p.name} – photo 5`}
+              vibe={p.vibe}
+              palette={p.palette}
+              variant={4}
+            />
             <span className="absolute inset-0 bg-[#000000]/45 group-hover:bg-[#000000]/55 transition-colors grid place-items-center text-white font-display font-bold text-base">
               + all photos
             </span>
@@ -1477,14 +1508,29 @@ export function PropertyPage({ id }: { id: string }) {
 
       <ModalSheet open={galleryOpen} onClose={() => setGalleryOpen(false)} title={`${p.name} · photos`}>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {['Living room', 'Exterior', 'Bedroom', 'Interior', 'View', 'Kitchen'].map((tag, idx) => (
-            <figure key={tag} className="space-y-1">
-              <div className="aspect-[4/3] rounded-[14px] overflow-hidden bg-[#EFEAE1]">
-                <SceneArtwork vibe={p.vibe} palette={p.palette} variant={idx} />
-              </div>
-              <figcaption className="text-xs text-[#5A6472]">{tag}</figcaption>
-            </figure>
-          ))}
+          {p.imageUrls && p.imageUrls.length > 0
+            ? p.imageUrls.map((url, idx) => (
+                <figure key={`${url}-${idx}`} className="space-y-1">
+                  <div className="aspect-[4/3] rounded-[14px] overflow-hidden bg-[#EFEAE1]">
+                    <PropertyPhoto
+                      src={url}
+                      alt={`${p.name} – photo ${idx + 1}`}
+                      vibe={p.vibe}
+                      palette={p.palette}
+                      variant={idx}
+                    />
+                  </div>
+                  <figcaption className="text-xs text-[#5A6472]">Photo {idx + 1}</figcaption>
+                </figure>
+              ))
+            : ['Living room', 'Exterior', 'Bedroom', 'Interior', 'View', 'Kitchen'].map((tag, idx) => (
+                <figure key={tag} className="space-y-1">
+                  <div className="aspect-[4/3] rounded-[14px] overflow-hidden bg-[#EFEAE1]">
+                    <SceneArtwork vibe={p.vibe} palette={p.palette} variant={idx} />
+                  </div>
+                  <figcaption className="text-xs text-[#5A6472]">{tag}</figcaption>
+                </figure>
+              ))}
         </div>
       </ModalSheet>
     </div>

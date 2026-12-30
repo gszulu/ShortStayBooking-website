@@ -114,6 +114,42 @@ export function SceneArtwork({
   );
 }
 
+export function PropertyPhoto({
+  src,
+  alt,
+  vibe,
+  palette = 0,
+  variant = 0,
+  className = '',
+}: {
+  src?: string;
+  alt: string;
+  vibe: Vibe;
+  palette?: number;
+  variant?: number;
+  className?: string;
+}) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
+
+  if (src && !failed) {
+    return (
+      <img
+        src={src}
+        alt={alt}
+        loading="lazy"
+        onError={() => setFailed(true)}
+        className={`w-full h-full object-cover ${className}`}
+      />
+    );
+  }
+
+  return <SceneArtwork vibe={vibe} palette={palette} variant={variant} className={className} />;
+}
+
 export const fmtTZS = (n: number) => 'TZS ' + Math.round(n).toLocaleString('en-US');
 export const fmtUSD = (n: number) =>
   'US$' +
@@ -210,7 +246,7 @@ export function ListingCard({
     <article className="group bg-white border border-[#DBD6CE] rounded-[12px] overflow-hidden shadow-xs hover:shadow-md hover:-translate-y-0.5 transition-all duration-150 flex flex-col">
       <div className="relative">
         <a href={`#stay-${p.id}`} className="block relative aspect-[4/3] overflow-hidden bg-[#EFEAE1]">
-          <SceneArtwork vibe={p.vibe} palette={p.palette} variant={0} />
+          <PropertyPhoto src={p.imageUrls?.[0]} alt={p.name} vibe={p.vibe} palette={p.palette} variant={0} />
         </a>
         <button
           type="button"
