@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Check, Heart, MapPin, Search, Star, X } from 'lucide-react';
 import { reviewScore, toTZS, toUSD } from '../lib/engine';
 import { CURRENCIES, formatCurrencyValue } from '../lib/currencies';
+import { isSafeImageUrl } from '../lib/firestoreSync';
 import type { AppState, Currency, Property, QuoteResult, Vibe } from '../types/shortstay';
 import { useApp } from '../context/AppContext';
 
@@ -114,6 +115,33 @@ export function SceneArtwork({
   );
 }
 
+/** Shows the listing photo at `index`, or the illustration if it is missing or fails to load. */
+export function PropertyPhoto({
+  p,
+  index = 0,
+  alt,
+}: {
+  p: Pick<Property, 'name' | 'vibe' | 'palette' | 'imageUrls'>;
+  index?: number;
+  alt?: string;
+}) {
+  // Remember which address failed, so a different photo in the same slot still gets tried.
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const url = p.imageUrls?.[index];
+  if (url && url !== failedUrl && isSafeImageUrl(url)) {
+    return (
+      <img
+        src={url}
+        alt={alt ?? p.name}
+        referrerPolicy="no-referrer"
+        onError={() => setFailedUrl(url)}
+        className="w-full h-full object-cover"
+      />
+    );
+  }
+  return <SceneArtwork vibe={p.vibe} palette={p.palette} variant={index} />;
+}
+
 export const fmtTZS = (n: number) => 'TZS ' + Math.round(n).toLocaleString('en-US');
 export const fmtUSD = (n: number) =>
   'US$' +
@@ -210,7 +238,7 @@ export function ListingCard({
     <article className="group bg-white border border-[#DBD6CE] rounded-[12px] overflow-hidden shadow-xs hover:shadow-md hover:-translate-y-0.5 transition-all duration-150 flex flex-col">
       <div className="relative">
         <a href={`#stay-${p.id}`} className="block relative aspect-[4/3] overflow-hidden bg-[#EFEAE1]">
-          <SceneArtwork vibe={p.vibe} palette={p.palette} variant={0} />
+          <PropertyPhoto p={p} />
         </a>
         <button
           type="button"
