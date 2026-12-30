@@ -3,6 +3,7 @@ import {
   isSignInWithEmailLink,
   onAuthStateChanged,
   sendSignInLinkToEmail,
+  signInWithEmailAndPassword,
   signInWithEmailLink,
   signInWithPopup,
   signOut,
@@ -58,7 +59,11 @@ export interface EmailLinkRequest {
   name?: string;
   phone?: string;
   listing?: boolean;
+  /** The person chooses a password once the link has proved the address is theirs. */
+  setPassword?: boolean;
 }
+
+export const MIN_PASSWORD_LENGTH = 8;
 
 // Remembers who asked for the sign-in link, so opening it in the same browser needs no retyping.
 export function readEmailLinkRequest(): EmailLinkRequest | null {
@@ -70,8 +75,12 @@ export function readEmailLinkRequest(): EmailLinkRequest | null {
   }
 }
 
+// Customers have only been able to choose their own password, after confirming their email, since this moment.
+const OWN_PASSWORDS_SINCE = Date.parse('2026-12-30T09:36:00Z');
+
 // Accounts made before email links may still hold a password, possibly set by someone who never
 // owned the address. Replace it with a random one nobody knows, which also ends their sessions.
+// The super admin never signs in with a password, so theirs is always replaced.
 async function retireOldPassword(user: FirebaseUser): Promise<void> {
   const res = await fetch(
     `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${app.options.apiKey}`,
@@ -83,6 +92,7 @@ async function retireOldPassword(user: FirebaseUser): Promise<void> {
   );
   const account = res.ok ? (await res.json()).users?.[0] : null;
   if (account && !account.passwordHash && !account.passwordUpdatedAt) return;
+  if (!isSuperAdminEmail(user.email) && Number(account?.passwordUpdatedAt) >= OWN_PASSWORDS_SINCE) return;
   const bytes = crypto.getRandomValues(new Uint8Array(32));
   await updatePassword(user, `Aa1!${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`);
 }
@@ -259,6 +269,8 @@ interface AppContextValue {
   adminLoading: boolean;
   refreshAdminData: () => Promise<void>;
   signInWithGoogle: (opts?: GoogleSignInOptions) => Promise<UserProfileBundle>;
+  signInWithPassword: (email: string, password: string) => Promise<UserProfileBundle>;
+  setAccountPassword: (password: string) => Promise<void>;
   sendEmailLink: (req: EmailLinkRequest) => Promise<void>;
   emailLinkOpened: boolean;
   completeEmailLink: (email: string) => Promise<UserProfileBundle>;
@@ -718,10 +730,32 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const signInWithPassword = async (email: string, password: string): Promise<UserProfileBundle> => {
+    const cleanEmail = email.trim().toLowerCase();
+    if (isSuperAdminEmail(cleanEmail)) throw new Error('auth/admin-no-password');
+    const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
+    if (!cred.user.emailVerified) {
+      await signOut(auth);
+      throw new Error('auth/email-not-confirmed');
+    }
+    const profile = await loadProfile(cred.user);
+    applyProfileToState(cred.user, profile);
+    return profile;
+  };
+
+  // Only reached right after an email link, so the address is always confirmed before a password exists.
+  const setAccountPassword = async (password: string): Promise<void> => {
+    const user = auth.currentUser;
+    if (!user?.emailVerified) throw new Error('auth/requires-recent-login');
+    if (isSuperAdminEmail(user.email)) throw new Error('auth/admin-no-password');
+    await updatePassword(user, password);
+  };
+
   const sendEmailLink = async (req: EmailLinkRequest): Promise<void> => {
     const email = req.email.trim().toLowerCase();
     await sendSignInLinkToEmail(auth, email, {
-      url: `${window.location.origin}/`,
+      // Kept in the link itself, so it also works when opened on another device.
+      url: `${window.location.origin}/${req.setPassword ? '?setPassword=1' : ''}`,
       handleCodeInApp: true,
     });
     storeEmailLinkRequest({ ...req, email });
@@ -890,6 +924,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         adminLoading,
         refreshAdminData,
         signInWithGoogle,
+        signInWithPassword,
+        setAccountPassword,
         sendEmailLink,
         emailLinkOpened,
         completeEmailLink,
