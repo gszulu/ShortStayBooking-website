@@ -36,7 +36,7 @@ import {
   updateFirestoreBookingStatus,
   updateHostPropertyStatus,
 } from '../lib/firestoreSync';
-import { ModalSheet, SceneArtwork, fmtDate, fmtTZS, fmtUSD } from '../components/ui';
+import { ModalSheet, PropertyPhoto, fmtDate, fmtTZS, fmtUSD } from '../components/ui';
 
 const HOST_NAV = [
   ['host', 'Today', Sun],
@@ -1086,7 +1086,7 @@ export function HostListingsPage() {
               className="bg-white border border-[#E2E8F0] rounded-[24px] p-4 grid grid-cols-1 md:grid-cols-[180px_minmax(0,1fr)_240px] gap-4 items-start"
             >
               <div className="aspect-[4/3] rounded-[14px] overflow-hidden bg-[#F1F5F9]">
-                <SceneArtwork vibe={p.vibe} palette={p.palette} variant={0} />
+                <PropertyPhoto p={p} />
               </div>
 
               <div className="space-y-2">
