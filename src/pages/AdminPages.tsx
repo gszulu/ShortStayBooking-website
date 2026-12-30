@@ -9,7 +9,6 @@ import {
   LayoutDashboard,
   Lock,
   LogOut,
-  MailCheck,
   Menu,
   MessageSquare,
   RefreshCw,
@@ -22,8 +21,9 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { useApp } from '../context/AppContext';
+import { useApp, type EmailLinkRequest } from '../context/AppContext';
 import { isSuperAdminEmail } from '../lib/firebase';
+import { EmailLinkSent, mapAuthError } from './AuthPage';
 import { AdminAuditLog } from '../components/admin/AdminAuditLog';
 import { AdminCalendar } from '../components/admin/AdminCalendar';
 import { AdminComplaints } from '../components/admin/AdminComplaints';
@@ -43,21 +43,10 @@ type AdminNavItem = {
   badgeCount?: number;
 };
 
-function mapAuthError(err: unknown): string {
-  const msg = err instanceof Error ? err.message : 'Sign-in failed';
-  if (msg.includes('popup-closed-by-user')) return 'Google sign-in was cancelled.';
-  if (msg.includes('popup-blocked')) return 'Popup blocked. Allow popups for this site and try again.';
-  if (msg.includes('operation-not-allowed')) return 'Email/password sign-in is disabled. Use Continue with Google.';
-  if (msg.includes('invalid-credential') || msg.includes('wrong-password') || msg.includes('user-not-found')) {
-    return 'Invalid administrator email or password.';
-  }
-  return 'Unable to sign in. Check your credentials or use Google sign-in.';
-}
-
 function AdminLoginScreen() {
-  const { go, toast, signInWithGoogle, signInWithEmail } = useApp();
+  const { go, toast, signInWithGoogle, sendEmailLink } = useApp();
   const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
+  const [sent, setSent] = useState<EmailLinkRequest | null>(null);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -81,19 +70,16 @@ function AdminLoginScreen() {
   const handleEmailLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanEmail = email.trim().toLowerCase();
-    if (!cleanEmail || !password) {
-      setErrorMsg('Enter your Super Admin email and password.');
+    if (!isSuperAdminEmail(cleanEmail)) {
+      setErrorMsg('Access restricted. This account is not authorized for Super Admin access.');
       return;
     }
     setBusy(true);
     setErrorMsg(null);
     try {
-      const profile = await signInWithEmail(cleanEmail, password);
-      if (!isSuperAdminEmail(profile.email || cleanEmail)) {
-        setErrorMsg('Access restricted. This account is not authorized for Super Admin access.');
-      } else {
-        toast(`Signed in as ${profile.displayName}`);
-      }
+      const request: EmailLinkRequest = { email: cleanEmail };
+      await sendEmailLink(request);
+      setSent(request);
     } catch (err) {
       setErrorMsg(mapAuthError(err));
     } finally {
@@ -124,6 +110,10 @@ function AdminLoginScreen() {
       </div>
 
       <div className="max-w-[440px] w-full mx-auto my-8 bg-white rounded-[14px] border border-[#E2E8F0] p-6 sm:p-8 shadow-xl space-y-5">
+        {sent ? (
+          <EmailLinkSent request={sent} onChangeEmail={() => setSent(null)} />
+        ) : (
+          <>
         <div className="space-y-1.5">
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-[#EFF6FF] text-[#003B95] text-xs font-semibold">
             <Lock className="w-3.5 h-3.5" />
@@ -188,26 +178,17 @@ function AdminLoginScreen() {
               className="min-h-[44px] px-3 rounded-[8px] border border-[#CBD5E1] text-sm focus:outline-none focus:ring-2 focus:ring-[#006CE4]"
             />
           </label>
-          <label className="flex flex-col gap-1">
-            <span className="text-xs font-semibold text-[#0F172A]">Password</span>
-            <input
-              type="password"
-              required
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="Enter password"
-              className="min-h-[44px] px-3 rounded-[8px] border border-[#CBD5E1] text-sm focus:outline-none focus:ring-2 focus:ring-[#006CE4]"
-            />
-          </label>
           <button
             type="submit"
             disabled={busy}
             className="w-full min-h-[46px] rounded-[8px] bg-[#003B95] hover:bg-[#00296B] disabled:opacity-60 text-white font-semibold text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
           >
-            <span>Sign in to Extranet</span>
+            <span>Email me a sign-in link</span>
             <ArrowRight className="w-4 h-4" />
           </button>
         </form>
+          </>
+        )}
 
         <p className="text-xs text-[#64748B] flex items-center justify-center gap-1.5 pt-2 border-t border-[#E2E8F0]">
           <ShieldCheck className="w-3.5 h-3.5 text-[#15803D]" />
@@ -217,112 +198,6 @@ function AdminLoginScreen() {
 
       <div className="text-center text-xs text-[#94A3B8]">
         ShortStay.com Super Admin · Guests, hosts, and other accounts are blocked by Firestore security rules.
-      </div>
-    </div>
-  );
-}
-
-function AdminVerifyEmailScreen({ email }: { email: string }) {
-  const { sendAdminVerificationEmail, reloadFirebaseUser, signOutUser, go, toast } = useApp();
-  const [busy, setBusy] = useState(false);
-  const [sent, setSent] = useState(false);
-  const [errMsg, setErrMsg] = useState<string | null>(null);
-
-  const handleSend = async () => {
-    setBusy(true);
-    setErrMsg(null);
-    try {
-      await sendAdminVerificationEmail();
-      setSent(true);
-      toast('Verification email sent — check your inbox.');
-    } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : 'Could not send verification email.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleRefresh = async () => {
-    setBusy(true);
-    setErrMsg(null);
-    try {
-      const ok = await reloadFirebaseUser();
-      if (ok) {
-        toast('Email verified! Opening Super Admin.');
-      } else {
-        setErrMsg('Your email is still showing as unverified. Click the link in your inbox, then try again.');
-      }
-    } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : 'Could not refresh verification status.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center px-4 py-12">
-      <div className="max-w-[480px] w-full bg-white border border-[#E2E8F0] rounded-[14px] p-7 shadow-sm text-center space-y-5">
-        <div className="w-12 h-12 rounded-full bg-[#FEF3C7] text-[#92400E] flex items-center justify-center mx-auto">
-          <MailCheck className="w-6 h-6" />
-        </div>
-        <div className="space-y-1.5">
-          <div className="text-xs font-bold uppercase tracking-wider text-[#92400E]">Verification Required</div>
-          <h1 className="font-display text-2xl font-bold text-[#0F172A]">Verify your email address</h1>
-          <p className="text-sm text-[#475569] leading-relaxed">
-            You are signed in as <b className="text-[#0F172A]">{email}</b>, which is the authorized Super Admin account, but your email address has not been verified yet. Verify your email to unlock the Super Admin dashboard.
-          </p>
-        </div>
-
-        {sent && (
-          <div className="p-3 rounded-[8px] bg-[#DCFCE7] text-[#15803D] text-xs font-semibold">
-            Verification email sent to {email}. Open the link in your inbox (check spam if needed), then click refresh below.
-          </div>
-        )}
-        {errMsg && (
-          <div role="alert" className="p-3 rounded-[8px] bg-[#FDE8EB] text-[#D90429] text-xs font-semibold">
-            {errMsg}
-          </div>
-        )}
-
-        <div className="flex flex-col gap-2.5">
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void handleSend()}
-            className="w-full min-h-[44px] px-4 rounded-[8px] bg-[#003B95] hover:bg-[#00296B] text-white text-sm font-semibold cursor-pointer disabled:opacity-50"
-          >
-            {busy ? 'Working…' : sent ? 'Resend verification email' : 'Send verification email'}
-          </button>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void handleRefresh()}
-            className="w-full min-h-[44px] px-4 rounded-[8px] border border-[#003B95] text-[#003B95] hover:bg-[#EFF6FF] text-sm font-semibold cursor-pointer disabled:opacity-50"
-          >
-            I&apos;ve verified — refresh
-          </button>
-          <div className="flex gap-2.5 pt-1">
-            <button
-              type="button"
-              onClick={() => go('home')}
-              className="flex-1 min-h-[40px] px-4 rounded-[8px] border border-[#CBD5E1] text-xs font-semibold text-[#0F172A] cursor-pointer"
-            >
-              Back to site
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                void signOutUser().then(() => {
-                  toast('Signed out');
-                  go('home');
-                });
-              }}
-              className="flex-1 min-h-[40px] px-4 rounded-[8px] border border-[#CBD5E1] text-xs font-semibold text-[#0F172A] cursor-pointer"
-            >
-              Sign out
-            </button>
-          </div>
-        </div>
       </div>
     </div>
   );
@@ -400,10 +275,6 @@ export function AdminExtranetPage({ curRoute }: { curRoute: string }) {
 
   if (!firebaseUser) {
     return <AdminLoginScreen />;
-  }
-
-  if (isSuperAdminEmail(firebaseUser.email) && !firebaseUser.emailVerified) {
-    return <AdminVerifyEmailScreen email={firebaseUser.email || ''} />;
   }
 
   if (!isFirebaseAdmin) {

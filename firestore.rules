@@ -20,12 +20,13 @@ service cloud.firestore {
       return resource.data;
     }
 
+    // An account whose email address was never confirmed counts as signed out.
     function isSignedIn() {
-      return request.auth != null;
+      return request.auth != null && request.auth.token.email_verified == true;
     }
 
     function isVerifiedUser() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+      return isSignedIn();
     }
 
     function isOwner(userId) {

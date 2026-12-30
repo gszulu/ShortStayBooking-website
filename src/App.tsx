@@ -15,7 +15,7 @@ import {
 import { AppProvider, useApp } from './context/AppContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { CurrencyModal, GuestModal } from './components/ui';
-import { AuthPage } from './pages/AuthPage';
+import { AuthPage, EmailLinkPage } from './pages/AuthPage';
 import { HelpPage, HomePage, PropertyPage, SearchPage } from './pages/PublicPages';
 import { BookedPage, CheckoutPage, PayPage } from './pages/CheckoutPages';
 import {
@@ -442,7 +442,7 @@ function RouterView() {
 }
 
 function AppShell() {
-  const { S, zone, toastMsg } = useApp();
+  const { S, zone, toastMsg, emailLinkOpened } = useApp();
   const meRec = S.me.signedIn ? S.users.find((u) => u.id === S.me.userId) : undefined;
   return (
     <div className={`min-h-screen flex flex-col bg-[#EFEAE1] text-[#000000] ${zone === 'admin' ? '' : 'pb-16 sm:pb-0'}`}>
@@ -456,7 +456,7 @@ function AppShell() {
         </div>
       )}
       <main className="flex-1">
-        <RouterView />
+        {emailLinkOpened ? <EmailLinkPage /> : <RouterView />}
       </main>
       {zone === 'guest' && <Footer />}
       <MobileTabBar />

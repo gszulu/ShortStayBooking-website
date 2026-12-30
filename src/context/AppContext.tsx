@@ -1,16 +1,16 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import {
-  createUserWithEmailAndPassword,
+  isSignInWithEmailLink,
   onAuthStateChanged,
-  sendEmailVerification,
-  signInWithEmailAndPassword,
+  sendSignInLinkToEmail,
+  signInWithEmailLink,
   signInWithPopup,
   signOut,
-  updateProfile,
+  updatePassword,
   type User as FirebaseUser,
 } from 'firebase/auth';
 import * as E from '../lib/engine';
-import { auth, googleProvider, isSuperAdminEmail } from '../lib/firebase';
+import { app, auth, googleProvider, isSuperAdminEmail } from '../lib/firebase';
 import {
   ensureUserProfileDocs,
   fetchAdminApplications,
@@ -51,6 +51,50 @@ import type {
 import { createBlankDraft } from '../pages/OnboardingPages';
 
 const PREFS_KEY = 'shortstay-prefs-v1';
+const EMAIL_LINK_KEY = 'shortstay-email-link-v1';
+
+export interface EmailLinkRequest {
+  email: string;
+  name?: string;
+  phone?: string;
+  listing?: boolean;
+}
+
+// Remembers who asked for the sign-in link, so opening it in the same browser needs no retyping.
+export function readEmailLinkRequest(): EmailLinkRequest | null {
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(EMAIL_LINK_KEY) || 'null');
+    return parsed && typeof parsed.email === 'string' ? (parsed as EmailLinkRequest) : null;
+  } catch {
+    return null;
+  }
+}
+
+// Accounts made before email links may still hold a password, possibly set by someone who never
+// owned the address. Replace it with a random one nobody knows, which also ends their sessions.
+async function retireOldPassword(user: FirebaseUser): Promise<void> {
+  const res = await fetch(
+    `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${app.options.apiKey}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idToken: await user.getIdToken() }),
+    }
+  );
+  const account = res.ok ? (await res.json()).users?.[0] : null;
+  if (account && !account.passwordHash && !account.passwordUpdatedAt) return;
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  await updatePassword(user, `Aa1!${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`);
+}
+
+function storeEmailLinkRequest(req: EmailLinkRequest | null): void {
+  try {
+    if (req) window.localStorage.setItem(EMAIL_LINK_KEY, JSON.stringify(req));
+    else window.localStorage.removeItem(EMAIL_LINK_KEY);
+  } catch {
+    // Storage can be blocked; the person is then asked for their email when the link opens.
+  }
+}
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 interface StoredPrefs {
@@ -214,17 +258,11 @@ interface AppContextValue {
   myRefunds: RefundRequest[];
   adminLoading: boolean;
   refreshAdminData: () => Promise<void>;
-  sendAdminVerificationEmail: () => Promise<void>;
-  reloadFirebaseUser: () => Promise<boolean>;
   signInWithGoogle: (opts?: GoogleSignInOptions) => Promise<UserProfileBundle>;
-  signInWithEmail: (email: string, password: string) => Promise<UserProfileBundle>;
-  registerWithEmail: (
-    name: string,
-    email: string,
-    password: string,
-    phone?: string,
-    activateHost?: boolean
-  ) => Promise<UserProfileBundle>;
+  sendEmailLink: (req: EmailLinkRequest) => Promise<void>;
+  emailLinkOpened: boolean;
+  completeEmailLink: (email: string) => Promise<UserProfileBundle>;
+  dismissEmailLink: () => void;
   signOutUser: () => Promise<void>;
   syncProfilePatch: (
     patch: Partial<{
@@ -285,7 +323,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [myComplaints, setMyComplaints] = useState<Complaint[]>([]);
   const [myRefunds, setMyRefunds] = useState<RefundRequest[]>([]);
   const [adminLoading, setAdminLoading] = useState(false);
-  const [tokenRefreshTick, setTokenRefreshTick] = useState(0);
+  const [emailLinkOpened, setEmailLinkOpened] = useState(() => isSignInWithEmailLink(auth, window.location.href));
+  const profileOverrides = useRef<Parameters<typeof ensureUserProfileDocs>[1]>(undefined);
+  const profileLoads = useRef(new Map<string, Promise<UserProfileBundle>>());
+
+  // The auth listener and the sign-in call both need the profile; share one load so a new
+  // account's documents are only created once, with the details the person entered.
+  const loadProfile = useCallback((user: FirebaseUser): Promise<UserProfileBundle> => {
+    const running = profileLoads.current.get(user.uid);
+    if (running) return running;
+    const overrides = profileOverrides.current;
+    profileOverrides.current = undefined;
+    const load = ensureUserProfileDocs(user, overrides).finally(() => profileLoads.current.delete(user.uid));
+    profileLoads.current.set(user.uid, load);
+    return load;
+  }, []);
   const [fatalError, setFatalError] = useState<Error | null>(null);
 
   if (fatalError) {
@@ -433,8 +485,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (myRefundsUnsub) { myRefundsUnsub(); myRefundsUnsub = null; }
     };
 
-    const authUnsub = onAuthStateChanged(auth, async (fbUser) => {
+    const authUnsub = onAuthStateChanged(auth, async (sessionUser) => {
       cleanupSubs();
+      // An address nobody has proved they own is never a signed-in account.
+      const fbUser = sessionUser?.emailVerified ? sessionUser : null;
+      if (sessionUser && !fbUser && auth.currentUser === sessionUser) {
+        void signOut(auth);
+      }
       setFirebaseUser(fbUser);
       setAuthReady(true);
 
@@ -463,7 +520,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
 
       try {
-        const profile = await ensureUserProfileDocs(fbUser);
+        const profile = await loadProfile(fbUser);
         if (!active) return;
         setIsFirebaseAdmin(profile.isAdmin);
 
@@ -606,7 +663,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       authUnsub();
       cleanupSubs();
     };
-  }, [today, updateState, tokenRefreshTick]);
+  }, [today, updateState, loadProfile]);
 
   const applyProfileToState = (user: FirebaseUser, profile: UserProfileBundle, activateHost?: boolean) => {
     setFirebaseUser(user);
@@ -642,61 +699,66 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   };
 
   const signInWithGoogle = async (opts?: GoogleSignInOptions): Promise<UserProfileBundle> => {
-    const cred = await signInWithPopup(auth, googleProvider);
-    const profile = await ensureUserProfileDocs(cred.user, {
+    profileOverrides.current = {
       displayName: opts?.displayName,
       phone: opts?.phone,
       hostActivated: opts?.activateHost,
-    });
-    applyProfileToState(cred.user, profile, opts?.activateHost);
-    return profile;
-  };
-
-  const signInWithEmail = async (email: string, password: string): Promise<UserProfileBundle> => {
-    const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
-    const profile = await ensureUserProfileDocs(cred.user);
-    applyProfileToState(cred.user, profile);
-    return profile;
-  };
-
-  const registerWithEmail = async (
-    name: string,
-    email: string,
-    password: string,
-    phone?: string,
-    activateHost?: boolean
-  ): Promise<UserProfileBundle> => {
-    const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
-    if (name.trim()) {
-      await updateProfile(cred.user, { displayName: name.trim() });
+    };
+    try {
+      const cred = await signInWithPopup(auth, googleProvider);
+      if (!cred.user.emailVerified) {
+        await signOut(auth);
+        throw new Error('auth/unverified-email');
+      }
+      const profile = await loadProfile(cred.user);
+      applyProfileToState(cred.user, profile, opts?.activateHost);
+      return profile;
+    } finally {
+      profileOverrides.current = undefined;
     }
-    const profile = await ensureUserProfileDocs(cred.user, {
-      displayName: name.trim(),
-      phone,
-      hostActivated: activateHost,
+  };
+
+  const sendEmailLink = async (req: EmailLinkRequest): Promise<void> => {
+    const email = req.email.trim().toLowerCase();
+    await sendSignInLinkToEmail(auth, email, {
+      url: `${window.location.origin}/`,
+      handleCodeInApp: true,
     });
-    applyProfileToState(cred.user, profile, activateHost);
-    void sendEmailVerification(cred.user).then(() => toast('Check your email for a link to verify your account.'), (err) => console.error('Verification email failed', err));
-    return profile;
+    storeEmailLinkRequest({ ...req, email });
   };
 
-  const sendAdminVerificationEmail = async () => {
-    if (!auth.currentUser) throw new Error('Not signed in');
-    await sendEmailVerification(auth.currentUser);
+  const dismissEmailLink = () => {
+    // Drop the one-time code from the address bar and history entry.
+    window.history.replaceState(null, '', '/');
+    setEmailLinkOpened(false);
   };
 
-  const reloadFirebaseUser = async (): Promise<boolean> => {
-    const user = auth.currentUser;
-    if (!user) return false;
-    await user.reload();
-    await user.getIdToken(true);
-    setFirebaseUser(auth.currentUser);
-    const verifiedAdmin = Boolean(
-      auth.currentUser && auth.currentUser.emailVerified && isSuperAdminEmail(auth.currentUser.email)
-    );
-    setIsFirebaseAdmin(verifiedAdmin);
-    setTokenRefreshTick((n) => n + 1);
-    return verifiedAdmin;
+  const completeEmailLink = async (email: string): Promise<UserProfileBundle> => {
+    const cleanEmail = email.trim().toLowerCase();
+    const link = window.location.href;
+    await auth.authStateReady();
+    // Close any other session first, so the details below can only reach the account being signed in.
+    if (auth.currentUser && (!auth.currentUser.emailVerified || auth.currentUser.email !== cleanEmail)) {
+      await signOut(auth);
+    }
+    const request = readEmailLinkRequest();
+    profileOverrides.current =
+      request?.email === cleanEmail ? { displayName: request.name, phone: request.phone } : undefined;
+    try {
+      const cred = await signInWithEmailLink(auth, cleanEmail, link);
+      try {
+        await retireOldPassword(cred.user);
+      } catch (err) {
+        await signOut(auth);
+        throw err;
+      }
+      const profile = await loadProfile(cred.user);
+      applyProfileToState(cred.user, profile);
+      storeEmailLinkRequest(null);
+      return profile;
+    } finally {
+      profileOverrides.current = undefined;
+    }
   };
 
   const signOutUser = async () => {
@@ -827,11 +889,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         myRefunds,
         adminLoading,
         refreshAdminData,
-        sendAdminVerificationEmail,
-        reloadFirebaseUser,
         signInWithGoogle,
-        signInWithEmail,
-        registerWithEmail,
+        sendEmailLink,
+        emailLinkOpened,
+        completeEmailLink,
+        dismissEmailLink,
         signOutUser,
         syncProfilePatch,
       }}
