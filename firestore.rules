@@ -94,7 +94,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'hostUid', 'name', 'number', 'type', 'city', 'region', 'area', 'address',
           'status', 'vibe', 'basePriceUSD', 'cleaningFeeUSD', 'currency', 'about',
-          'maxGuests', 'bedrooms', 'bathrooms', 'amenities', 'imageUrls', 'quality',
+          'maxGuests', 'bedrooms', 'bedTypes', 'bathrooms', 'amenities', 'imageUrls', 'quality',
           'approvalStatus', 'reviewReason', 'reviewedBy', 'reviewedAt',
           'createdAt', 'updatedAt'
         ])
@@ -115,6 +115,7 @@ service cloud.firestore {
         && (!('about' in data) || (data.about is string && data.about.size() <= 2000))
         && (!('maxGuests' in data) || (data.maxGuests is int && data.maxGuests >= 1 && data.maxGuests <= 30))
         && (!('bedrooms' in data) || (data.bedrooms is int && data.bedrooms >= 0 && data.bedrooms <= 50))
+        && (!('bedTypes' in data) || (data.bedTypes is list && data.bedTypes.size() <= 51 && (data.bedTypes.size() == 0 || (data.bedTypes[0] is string && data.bedTypes[0].size() <= 120))))
         && (!('bathrooms' in data) || (data.bathrooms is int && data.bathrooms >= 1 && data.bathrooms <= 50))
         && (!('amenities' in data) || (data.amenities is list && data.amenities.size() <= 30 && (data.amenities.size() == 0 || (data.amenities[0] is string && data.amenities[0].size() <= 60))))
         && (!('imageUrls' in data) || (data.imageUrls is list && data.imageUrls.size() <= 12 && (data.imageUrls.size() == 0 || isSafeImgUrl(data.imageUrls[0]))))
@@ -228,7 +229,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'applicantUid', 'kind', 'status', 'hostName', 'hostType',
           'hostEmail', 'hostPhone', 'propertyName', 'propertyType', 'city', 'area', 'street',
-          'priceUSD', 'maxGuests', 'bedrooms', 'bathrooms', 'summary',
+          'priceUSD', 'maxGuests', 'bedrooms', 'bedTypes', 'bathrooms', 'summary',
           'photoUrls', 'documents', 'reviewReason', 'reviewedBy', 'reviewedAt',
           'createdAt', 'updatedAt'
         ])
@@ -248,6 +249,7 @@ service cloud.firestore {
         && (!('priceUSD' in data) || (data.priceUSD is number && data.priceUSD >= 1 && data.priceUSD <= 100000))
         && (!('maxGuests' in data) || (data.maxGuests is int && data.maxGuests >= 1 && data.maxGuests <= 30))
         && (!('bedrooms' in data) || (data.bedrooms is int && data.bedrooms >= 0 && data.bedrooms <= 50))
+        && (!('bedTypes' in data) || (data.bedTypes is list && data.bedTypes.size() <= 51 && (data.bedTypes.size() == 0 || (data.bedTypes[0] is string && data.bedTypes[0].size() <= 120))))
         && (!('bathrooms' in data) || (data.bathrooms is int && data.bathrooms >= 1 && data.bathrooms <= 50))
         && (!('summary' in data) || (data.summary is string && data.summary.size() <= 1000))
         && (!('photoUrls' in data) || (data.photoUrls is list && data.photoUrls.size() <= 12 && (data.photoUrls.size() == 0 || isSafeImgUrl(data.photoUrls[0]))))

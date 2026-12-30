@@ -124,6 +124,7 @@ export interface Property {
   payout?: { method: string; acct?: string };
   cleaningFeeUSD?: number;
   bedrooms?: number;
+  bedTypes?: string[];
   bathrooms?: number;
   imageUrls?: string[];
   approvalStatus?: ListingApprovalStatus;
@@ -420,7 +421,7 @@ export interface OnboardingDraft {
   about: string;
   hood: string;
   hostTxt: string;
-  photos: { src?: string; vibe?: Vibe; pal?: number; tag?: string; err?: string }[];
+  photos: { id?: string; uploading?: boolean; src?: string; vibe?: Vibe; pal?: number; tag?: string; err?: string }[];
   instant: 'instant' | 'request';
   price: number;
   launch: boolean;

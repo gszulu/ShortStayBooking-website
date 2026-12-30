@@ -17,6 +17,7 @@ import {
   type Timestamp,
   type Unsubscribe,
 } from 'firebase/firestore';
+import { bedLines, cleanBedTypes } from './beds';
 import { OperationType, SUPER_ADMIN_EMAIL, db, handleFirestoreError, isSuperAdminEmail } from './firebase';
 import { buildMasakiComfortApartments } from './seed';
 import type {
@@ -341,6 +342,7 @@ function docToProperty(data: Record<string, unknown>): Property {
   const maxGuests = Number(data.maxGuests) || 4;
   const bedrooms = typeof data.bedrooms === 'number' ? data.bedrooms : 1;
   const bathrooms = typeof data.bathrooms === 'number' ? data.bathrooms : 1;
+  const bedTypes = cleanBedTypes(data.bedTypes);
   const cleaningFeeUSD = typeof data.cleaningFeeUSD === 'number' ? data.cleaningFeeUSD : 0;
   const quality = Number(data.quality) || 4;
   const number = String(data.number || 'MZ-DAR-000900');
@@ -420,6 +422,7 @@ function docToProperty(data: Record<string, unknown>): Property {
     launchDeal: { on: false },
     cleaningFeeUSD,
     bedrooms,
+    bedTypes,
     bathrooms,
     imageUrls,
     approvalStatus: (
@@ -445,7 +448,7 @@ function docToProperty(data: Record<string, unknown>): Property {
         maxChildren: 2,
         maxInfants: 1,
         size: 55,
-        beds: [`${Math.max(1, bedrooms)} bedroom(s)`],
+        beds: bedLines(bedTypes, bedrooms),
         bathrooms: `${bathrooms} private bathroom(s)`,
         amenities: amenities.slice(0, 8),
       },
@@ -533,6 +536,8 @@ function buildPropertyPayload(prop: Property, hostUid: string): Record<string, u
     quality,
     approvalStatus: prop.approvalStatus || 'approved',
   };
+  const bedTypes = cleanBedTypes(prop.bedTypes);
+  if (bedTypes.length > 0) payload.bedTypes = bedTypes;
   if (prop.reviewReason) {
     payload.reviewReason = clamp(prop.reviewReason, 1000);
   }
@@ -1137,6 +1142,8 @@ export async function createPartnerApplication(
   if (!Number.isNaN(bathrooms) && bathrooms > 0) payload.bathrooms = Math.min(50, Math.round(bathrooms));
   if (appRecord.hostEmail) payload.hostEmail = clamp(appRecord.hostEmail, 160);
   if (appRecord.hostPhone) payload.hostPhone = clamp(appRecord.hostPhone, 32);
+  const bedTypes = cleanBedTypes(appRecord.data?.bedTypes);
+  if (bedTypes.length > 0) payload.bedTypes = bedTypes;
   if (photoUrls.length > 0) payload.photoUrls = photoUrls;
   if (documents.length > 0) payload.documents = documents;
   if (appRecord.data?.summary || appRecord.data?.about) {
@@ -1191,6 +1198,7 @@ function docToApplication(idFallback: string, data: Record<string, unknown>, fal
       price: typeof data.priceUSD === 'number' ? data.priceUSD : 60,
       guests: typeof data.maxGuests === 'number' ? data.maxGuests : 2,
       bedrooms: typeof data.bedrooms === 'number' ? data.bedrooms : 1,
+      bedTypes: cleanBedTypes(data.bedTypes),
       bathrooms: typeof data.bathrooms === 'number' ? data.bathrooms : 1,
       photos: photoUrls.length,
       about: String(data.summary || ''),

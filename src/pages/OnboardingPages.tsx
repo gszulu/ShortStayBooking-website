@@ -18,6 +18,8 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { audit, earnings, isNameUnique } from '../lib/engine';
+import { describeBeds } from '../lib/beds';
+import { uploadListingPhoto } from '../lib/listingPhotos';
 import {
   createPartnerApplication,
   deleteOnboardingDraftFromFirestore,
@@ -59,6 +61,8 @@ const MARKET: Record<string, [number, number, number]> = {
   'Oyster Bay': [42, 70, 140],
   default: [25, 45, 95],
 };
+
+const MAX_PHOTOS = 12;
 
 const BED_TYPES = [
   ['king', 'king beds'],
@@ -326,6 +330,7 @@ export function HostOnboardingPage() {
   const { S, today, updateState, go, toast, firebaseUser, authReady, setAuthIntent } = useApp();
   const [agreeTerms, setAgreeTerms] = useState(false);
   const [submittedModal, setSubmittedModal] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const pinSvgRef = useRef<SVGSVGElement | null>(null);
 
   if (!authReady) {
@@ -418,7 +423,7 @@ export function HostOnboardingPage() {
     {
       t: 'What does your place look like?',
       s: 'Add at least 5 photos to continue; 10 are needed before the listing goes live. More photos, more bookings.',
-      valid: d.photos.length >= 5,
+      valid: d.photos.filter((x) => x.src && !x.err).length >= 5 && !d.photos.some((x) => x.uploading),
     },
     {
       t: 'How can guests book your place?',
@@ -472,45 +477,80 @@ export function HostOnboardingPage() {
     },
   ][d.i];
 
+  const uploadedPhotos = d.photos.filter((x) => x.src && !x.err);
+
   const handleFiles = (files: FileList | null) => {
-    if (!files) return;
-    Array.from(files).forEach((f) => {
-      if (!/image\/(jpeg|png)/.test(f.type)) {
+    if (!files || !firebaseUser) return;
+    const uid = firebaseUser.uid;
+    const room = Math.max(0, MAX_PHOTOS - d.photos.filter((x) => !x.err).length);
+    const picked = Array.from(files);
+    if (picked.length > room) toast(`You can add up to ${MAX_PHOTOS} photos.`);
+    picked.slice(0, room).forEach((f) => {
+      const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+      const fail = (reason: string) =>
         patchDraft((draft) => {
-          draft.photos.push({ err: `${f.name}: JPG or PNG only` });
+          const target = draft.photos.find((x) => x.id === id);
+          if (target) {
+            target.uploading = false;
+            target.err = `${f.name}: ${reason}`;
+          }
         });
-        return;
-      }
-      if (f.size > 47 * 1024 * 1024) {
-        patchDraft((draft) => {
-          draft.photos.push({ err: `${f.name}: larger than 47 MB` });
-        });
-        return;
-      }
+      const invalid = !/image\/(jpeg|png)/.test(f.type)
+        ? 'JPG or PNG only'
+        : f.size > 47 * 1024 * 1024
+          ? 'larger than 47 MB'
+          : '';
+      patchDraft((draft) => {
+        draft.photos.push(
+          invalid ? { id, err: `${f.name}: ${invalid}` } : { id, uploading: true, tag: 'Living room' }
+        );
+      });
+      if (invalid) return;
+
       const img = new Image();
       const url = URL.createObjectURL(f);
       img.onload = () => {
         const c = document.createElement('canvas');
-        const scale = Math.min(1, 480 / img.width);
-        c.width = img.width * scale;
-        c.height = img.height * scale;
+        const scale = Math.min(1, 1600 / Math.max(img.width, img.height));
+        c.width = Math.max(1, Math.round(img.width * scale));
+        c.height = Math.max(1, Math.round(img.height * scale));
         c.getContext('2d')?.drawImage(img, 0, 0, c.width, c.height);
-        const dataUrl = c.toDataURL('image/jpeg', 0.72);
         URL.revokeObjectURL(url);
-        patchDraft((draft) => {
-          draft.photos.push({ src: dataUrl, tag: 'Living room' });
-        });
+        c.toBlob(
+          (blob) => {
+            if (!blob) {
+              fail('couldn’t read file — remove it and try again');
+              return;
+            }
+            uploadListingPhoto(uid, id, blob)
+              .then((src) =>
+                patchDraft((draft) => {
+                  const target = draft.photos.find((x) => x.id === id);
+                  if (target) {
+                    target.uploading = false;
+                    target.src = src;
+                  }
+                })
+              )
+              .catch((err) => {
+                console.error('Photo upload failed:', err);
+                fail('upload failed — remove it and try again');
+              });
+          },
+          'image/jpeg',
+          0.82
+        );
       };
       img.onerror = () => {
-        patchDraft((draft) => {
-          draft.photos.push({ err: `${f.name}: couldn’t read file — retry` });
-        });
+        URL.revokeObjectURL(url);
+        fail('couldn’t read file — remove it and try again');
       };
       img.src = url;
     });
   };
 
-  const handleContinue = () => {
+  const handleContinue = async () => {
+    if (submitting) return;
     if (d.i === 22) {
       if (!agreeTerms) {
         toast('Please confirm the partner terms');
@@ -521,7 +561,7 @@ export function HostOnboardingPage() {
       const safePhotos = d.photos
         .map((x) => x.src || '')
         .filter((u) => /^https?:\/\//i.test(u) || (u.startsWith('/') && !u.startsWith('//')))
-        .slice(0, 10);
+        .slice(0, MAX_PHOTOS);
       const submittedDocs = [
         d.legal.brela ? { label: 'BRELA / Business Registration', reference: d.legal.brela } : null,
         d.legal.tin ? { label: 'TIN Certificate', reference: d.legal.tin } : null,
@@ -543,7 +583,7 @@ export function HostOnboardingPage() {
         documents: submittedDocs,
         data: {
           ...JSON.parse(JSON.stringify(d)),
-          photos: d.photos.filter((x) => !x.err).length,
+          photos: safePhotos.length,
           type:
             d.category === 'Hotel, B&Bs and more'
               ? 'Hotel'
@@ -554,19 +594,28 @@ export function HostOnboardingPage() {
                   : 'Apartment',
           area: (d.street.split(',')[1] || d.street).trim(),
           bedrooms: d.bedrooms.length,
+          bedTypes: describeBeds(d.bedrooms, d.living),
           guests: d.guests,
           applicantUid: firebaseUser?.uid || S.me.userId,
         },
       };
+      setSubmitting(true);
+      try {
+        // Save first: the draft is only cleared once the application has really been received.
+        await createPartnerApplication(newApp, firebaseUser.uid);
+      } catch (err) {
+        console.error('Application sync failed:', err);
+        toast('We could not submit your listing. Nothing was lost — please try again.');
+        return;
+      } finally {
+        setSubmitting(false);
+      }
       updateState((app) => {
         app.applications.unshift(newApp);
         audit(app, `host:${hostName}`, 'Submitted listing for approval', d.name);
         app.draft = null;
       });
       if (firebaseUser) {
-        void createPartnerApplication(newApp, firebaseUser.uid).catch((err) => {
-          console.error('Application sync failed:', err);
-        });
         void deleteOnboardingDraftFromFirestore(firebaseUser.uid).catch(() => {});
         if (d.owner) {
           void updateUserPrivateKyc(firebaseUser.uid, {
@@ -1299,19 +1348,22 @@ export function HostOnboardingPage() {
                 type="file"
                 accept="image/jpeg,image/png"
                 multiple
-                onChange={(e) => handleFiles(e.target.files)}
+                onChange={(e) => {
+                  handleFiles(e.target.files);
+                  e.target.value = '';
+                }}
                 className="sr-only"
               />
             </label>
 
             <p className="text-xs text-[#64748B]">
-              Upload at least 5 clear photos of your property (10+ recommended). JPG, PNG or WebP accepted.
+              Upload at least 5 clear photos of your property (10+ recommended). Up to {MAX_PHOTOS} photos, JPG or PNG.
             </p>
 
             <div className="flex justify-between text-sm">
-              <b>{d.photos.length} photo(s) added · 5 needed to continue</b>
-              <span className={d.photos.length >= 10 ? 'text-[#15803D] font-semibold' : 'text-[#475569]'}>
-                {d.photos.length >= 10 ? 'Ready to go live' : `${Math.max(0, 10 - d.photos.length)} more to go live`}
+              <b>{uploadedPhotos.length} photo(s) added · 5 needed to continue</b>
+              <span className={uploadedPhotos.length >= 10 ? 'text-[#15803D] font-semibold' : 'text-[#475569]'}>
+                {uploadedPhotos.length >= 10 ? 'Ready to go live' : `${Math.max(0, 10 - uploadedPhotos.length)} more to go live`}
               </span>
             </div>
 
@@ -1327,6 +1379,10 @@ export function HostOnboardingPage() {
                     {ph.err ? (
                       <div className="p-2 text-xs text-[#D90429] grid place-items-center h-full text-center">
                         {ph.err}
+                      </div>
+                    ) : ph.uploading ? (
+                      <div className="p-2 text-xs text-[#475569] grid place-items-center h-full text-center">
+                        Uploading…
                       </div>
                     ) : ph.src ? (
                       <img src={ph.src} alt={ph.tag || 'Property'} className="w-full h-full object-cover" />
@@ -1884,8 +1940,9 @@ export function HostOnboardingPage() {
                 ['Property', `${d.name} · ${d.category} · ${d.multi === 'one' ? 'one unit' : 'multiple units'}`],
                 ['Address', `${d.street}, ${d.city} ${d.postcode} · ${d.lat.toFixed(5)}, ${d.lng.toFixed(5)}`],
                 ['Sleeps', `${d.guests} guests · ${d.bedrooms.length} bedroom(s) · ${d.bathrooms} bathroom(s)`],
+                ['Beds', describeBeds(d.bedrooms, d.living).join(' · ')],
                 ['Amenities', d.amen.join(', ') || 'None ticked'],
-                ['Photos', `${d.photos.filter((x) => !x.err).length} uploaded`],
+                ['Photos', `${uploadedPhotos.length} uploaded`],
                 ['Price', `${fmtUSD2(d.price)} / night · you earn ${fmtUSD2(liveEarn.earnings)}`],
                 ['Payout', `${d.payout} · ${d.payNo}`],
                 ['Legal', d.owner === 'business' ? `${d.legal.company} · BRELA ${d.legal.brela}` : d.legal.name || ''],
@@ -1934,11 +1991,11 @@ export function HostOnboardingPage() {
           )}
           <button
             type="button"
-            disabled={!screenMeta.valid}
-            onClick={handleContinue}
+            disabled={!screenMeta.valid || submitting}
+            onClick={() => void handleContinue()}
             className="flex-1 min-h-[44px] rounded-full bg-[#D90429] hover:bg-[#B00321] disabled:opacity-45 text-white font-semibold cursor-pointer"
           >
-            {d.i === 22 ? 'Submit for approval' : 'Continue'}
+            {submitting ? 'Submitting…' : d.i === 22 ? 'Submit for approval' : 'Continue'}
           </button>
         </div>
       </div>
