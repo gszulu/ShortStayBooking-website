@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowRight, Building2, MailCheck, ShieldCheck } from 'lucide-react';
-import { readEmailLinkRequest, useApp, type EmailLinkRequest } from '../context/AppContext';
+import { ArrowRight, Building2, Eye, EyeOff, MailCheck, ShieldCheck } from 'lucide-react';
+import { MIN_PASSWORD_LENGTH, readEmailLinkRequest, useApp, type EmailLinkRequest } from '../context/AppContext';
 import { isSuperAdminEmail } from '../lib/firebase';
 
 export function mapAuthError(err: unknown): string {
@@ -8,6 +8,21 @@ export function mapAuthError(err: unknown): string {
   if (msg.includes('popup-closed-by-user')) return 'Google sign-in window was closed before completing.';
   if (msg.includes('popup-blocked')) return 'Popup was blocked by the browser. Please allow popups and try again.';
   if (msg.includes('unverified-email')) return 'This Google account has no verified email. Use the email link below.';
+  if (msg.includes('admin-no-password')) {
+    return 'This account cannot use a password. Use an email link or Continue with Google.';
+  }
+  if (msg.includes('email-not-confirmed')) {
+    return 'This email address has not been confirmed yet. Choose “Forgot or never set a password?” to confirm it.';
+  }
+  if (msg.includes('invalid-credential') || msg.includes('wrong-password') || msg.includes('user-not-found')) {
+    return 'Email or password is incorrect. If you have not set a password yet, choose “Forgot or never set a password?”.';
+  }
+  if (msg.includes('weak-password') || msg.includes('password-does-not-meet-requirements')) {
+    return 'That password is too easy to guess. Choose a longer one.';
+  }
+  if (msg.includes('requires-recent-login') || msg.includes('user-token-expired')) {
+    return 'This took too long to finish. Request a new link and try again.';
+  }
   if (msg.includes('operation-not-allowed')) {
     return 'Email link sign-in is not switched on yet. Please use Continue with Google.';
   }
@@ -25,13 +40,55 @@ export function mapAuthError(err: unknown): string {
 
 const RESEND_SECONDS = 60;
 
+function PasswordField({
+  label,
+  value,
+  onChange,
+  autoComplete,
+  minLength,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  autoComplete: 'current-password' | 'new-password';
+  minLength?: number;
+}) {
+  const [shown, setShown] = useState(false);
+  return (
+    <div className="relative">
+      <label className="flex flex-col gap-1">
+        <span className="text-xs font-semibold text-[#000000]">{label}</span>
+        <input
+          type={shown ? 'text' : 'password'}
+          required
+          minLength={minLength}
+          autoComplete={autoComplete}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          className="min-h-[44px] pl-3 pr-12 rounded-[8px] border border-[#DBD6CE] text-sm focus:outline-none focus:ring-2 focus:ring-[#369BED]"
+        />
+      </label>
+      <button
+        type="button"
+        aria-label={shown ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`}
+        onClick={() => setShown((v) => !v)}
+        className="absolute right-0 bottom-0 w-11 h-11 inline-flex items-center justify-center text-[#5A6472] cursor-pointer"
+      >
+        {shown ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+      </button>
+    </div>
+  );
+}
+
 export function EmailLinkSent({ request, onChangeEmail }: { request: EmailLinkRequest; onChangeEmail: () => void }) {
   const { sendEmailLink, toast } = useApp();
   const [wait, setWait] = useState(RESEND_SECONDS);
   const [error, setError] = useState<string | null>(null);
 
   // The form can be submitted while scrolled down; bring the message into view.
-  useEffect(() => window.scrollTo(0, 0), []);
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, []);
 
   useEffect(() => {
     if (wait <= 0) return;
@@ -55,8 +112,9 @@ export function EmailLinkSent({ request, onChangeEmail }: { request: EmailLinkRe
       <MailCheck className="w-10 h-10 mx-auto text-[#15803D]" />
       <h1 className="font-display text-2xl font-bold text-[#000000]">Check your email</h1>
       <p className="text-sm text-[#5A6472] leading-relaxed">
-        We sent a sign-in link to <b className="text-[#000000] break-all">{request.email}</b>. Open it on this device to
-        finish signing in. You are not signed in until you do. If it is not there, check your spam folder.
+        We sent a sign-in link to <b className="text-[#000000] break-all">{request.email}</b>. Open it on this device to{' '}
+        {request.setPassword ? 'confirm your email and choose your password' : 'finish signing in'}. You are not signed in
+        until you do. If it is not there, check your spam folder.
       </p>
       {error && (
         <div role="alert" className="p-3 rounded-[8px] bg-[#FCECEF] text-[#C41E3A] text-xs font-semibold">
@@ -99,11 +157,85 @@ function useFinishSignIn() {
   };
 }
 
+function ChoosePasswordForm({ email, onDone }: { email: string; onDone: () => void }) {
+  const { setAccountPassword, toast } = useApp();
+  const [password, setPassword] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (password.length < MIN_PASSWORD_LENGTH) {
+      setError(`Use at least ${MIN_PASSWORD_LENGTH} characters.`);
+      return;
+    }
+    if (password !== confirm) {
+      setError('The two passwords do not match.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await setAccountPassword(password);
+      onDone();
+      toast('Password saved. You are signed in.');
+    } catch (err) {
+      setError(mapAuthError(err));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <h1 className="font-display text-2xl font-bold text-[#000000]">Choose your password</h1>
+      <p className="text-sm text-[#5A6472]">
+        Your email is confirmed. Next time you can sign in with <b className="text-[#000000] break-all">{email}</b> and
+        this password.
+      </p>
+      {error && (
+        <div role="alert" className="p-3 rounded-[8px] bg-[#FCECEF] text-[#C41E3A] text-xs font-semibold">
+          {error}
+        </div>
+      )}
+      <form onSubmit={(e) => void save(e)} className="space-y-3.5">
+        {/* Lets password managers save the password against the right account. */}
+        <input type="email" autoComplete="username" value={email} readOnly hidden />
+        <PasswordField
+          label={`New password (at least ${MIN_PASSWORD_LENGTH} characters)`}
+          value={password}
+          onChange={setPassword}
+          autoComplete="new-password"
+          minLength={MIN_PASSWORD_LENGTH}
+        />
+        <PasswordField label="Repeat password" value={confirm} onChange={setConfirm} autoComplete="new-password" />
+        <button
+          type="submit"
+          disabled={busy}
+          className="w-full min-h-[46px] rounded-[8px] bg-[#369BED] hover:bg-[#228BE6] disabled:opacity-60 text-[#000000] font-semibold text-sm cursor-pointer"
+        >
+          {busy ? 'Saving…' : 'Save password'}
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onDone}
+          className="w-full min-h-[40px] text-sm font-semibold text-[#000000] underline cursor-pointer"
+        >
+          Skip for now
+        </button>
+      </form>
+    </>
+  );
+}
+
 /** Shown when the site is opened from a sign-in link in an email. */
 export function EmailLinkPage() {
   const { completeEmailLink, dismissEmailLink, go } = useApp();
   const finish = useFinishSignIn();
   const [request] = useState(readEmailLinkRequest);
+  const [wantsPassword] = useState(() => new URLSearchParams(window.location.search).has('setPassword'));
+  const [signedInAs, setSignedInAs] = useState<{ name: string; email: string } | null>(null);
   const [email, setEmail] = useState('');
   const [busy, setBusy] = useState(Boolean(request));
   const [error, setError] = useState<string | null>(null);
@@ -114,8 +246,15 @@ export function EmailLinkPage() {
     setError(null);
     try {
       const profile = await completeEmailLink(address);
+      const signedIn = { name: profile.displayName, email: profile.email || address };
+      if (wantsPassword && !isSuperAdminEmail(signedIn.email)) {
+        // The link is used up; a refresh from here should open the site, not the spent link.
+        window.history.replaceState(null, '', '/');
+        setSignedInAs(signedIn);
+        return;
+      }
       dismissEmailLink();
-      finish(profile.displayName, profile.email || address, Boolean(request?.listing));
+      finish(signedIn.name, signedIn.email, Boolean(request?.listing));
     } catch (err) {
       setError(mapAuthError(err));
       setBusy(false);
@@ -127,6 +266,22 @@ export function EmailLinkPage() {
     started.current = true;
     void complete(request.email);
   }, []);
+
+  if (signedInAs) {
+    return (
+      <div className="max-w-[460px] mx-auto px-4 py-10 sm:py-14">
+        <div className="bg-white border border-[#DBD6CE] rounded-[12px] p-6 sm:p-8 shadow-xs space-y-4">
+          <ChoosePasswordForm
+            email={signedInAs.email}
+            onDone={() => {
+              dismissEmailLink();
+              finish(signedInAs.name, signedInAs.email, Boolean(request?.listing));
+            }}
+          />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-[460px] mx-auto px-4 py-10 sm:py-14">
@@ -185,9 +340,11 @@ export function EmailLinkPage() {
 }
 
 export function AuthPage({ initialMode = 'signin' }: { initialMode?: 'signin' | 'register' }) {
-  const { authIntent, signInWithGoogle, sendEmailLink } = useApp();
+  const { authIntent, signInWithGoogle, signInWithPassword, sendEmailLink } = useApp();
   const finishRedirect = useFinishSignIn();
   const [mode, setMode] = useState<'signin' | 'register'>(initialMode);
+  const [method, setMethod] = useState<'link' | 'password'>('link');
+  const [password, setPassword] = useState('');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
@@ -218,12 +375,31 @@ export function AuthPage({ initialMode = 'signin' }: { initialMode?: 'signin' | 
     }
   };
 
-  const handleEmailLink = async (e: React.FormEvent) => {
+  const handlePasswordSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
+    setBusy(true);
+    setAuthError(null);
+    const isListingFlow = authIntent === 'list-property';
+    try {
+      const profile = await signInWithPassword(email, password);
+      finishRedirect(profile.displayName, profile.email, isListingFlow);
+    } catch (err: unknown) {
+      setAuthError(mapAuthError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const requestLink = async (setPasswordAfter: boolean) => {
     const request: EmailLinkRequest = {
       email: email.trim().toLowerCase(),
       listing: authIntent === 'list-property',
+      setPassword: setPasswordAfter,
     };
+    if (setPasswordAfter && isSuperAdminEmail(request.email)) {
+      setAuthError(mapAuthError(new Error('auth/admin-no-password')));
+      return;
+    }
     if (mode === 'register') {
       request.name = name.trim();
       request.phone = phone.trim();
@@ -242,6 +418,19 @@ export function AuthPage({ initialMode = 'signin' }: { initialMode?: 'signin' | 
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleEmailLink = (e: React.FormEvent) => {
+    e.preventDefault();
+    void requestLink(method === 'password');
+  };
+
+  const handleForgotPassword = () => {
+    if (!email.trim()) {
+      setAuthError('Enter your email address first, then choose “Forgot or never set a password?”.');
+      return;
+    }
+    void requestLink(true);
   };
 
   if (sent) {
@@ -348,9 +537,45 @@ export function AuthPage({ initialMode = 'signin' }: { initialMode?: 'signin' | 
           </button>
         </div>
 
-        <p className="text-xs text-[#5A6472]">
-          No password needed. We email you a one-time link each time you sign in.
-        </p>
+        <fieldset className="grid grid-cols-2 gap-2">
+          <legend className="text-xs font-semibold text-[#000000] mb-1.5">
+            {mode === 'register' ? 'How do you want to sign in?' : 'Sign in with'}
+          </legend>
+          {(
+            [
+              ['link', 'Email link'],
+              ['password', 'Password'],
+            ] as const
+          ).map(([value, label]) => (
+            <label
+              key={value}
+              className={`min-h-[44px] px-3 rounded-[8px] border text-sm font-semibold text-[#000000] flex items-center gap-2 cursor-pointer ${
+                method === value ? 'border-[#369BED] bg-[#E6F3FD]' : 'border-[#DBD6CE] bg-white'
+              }`}
+            >
+              <input
+                type="radio"
+                name="sign-in-method"
+                value={value}
+                checked={method === value}
+                onChange={() => {
+                  setMethod(value);
+                  setAuthError(null);
+                }}
+                className="accent-[#369BED]"
+              />
+              {label}
+            </label>
+          ))}
+        </fieldset>
+
+        {(method === 'link' || mode === 'register') && (
+          <p className="text-xs text-[#5A6472]">
+            {method === 'link'
+              ? 'No password needed. We email you a one-time link each time you sign in.'
+              : 'We email you a link to confirm your address. Open it to choose your password.'}
+          </p>
+        )}
 
         {mode === 'register' ? (
           <form onSubmit={handleEmailLink} className="space-y-3.5">
@@ -392,12 +617,15 @@ export function AuthPage({ initialMode = 'signin' }: { initialMode?: 'signin' | 
               disabled={busy}
               className="w-full min-h-[46px] rounded-[8px] bg-[#369BED] hover:bg-[#228BE6] disabled:opacity-60 text-[#000000] font-semibold text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
             >
-              <span>Email me a link to create my account</span>
+              <span>{method === 'password' ? 'Confirm email and set password' : 'Email me a link to create my account'}</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </form>
         ) : (
-          <form onSubmit={handleEmailLink} className="space-y-3.5">
+          <form
+            onSubmit={(e) => (method === 'password' ? void handlePasswordSignIn(e) : handleEmailLink(e))}
+            className="space-y-3.5"
+          >
             <label className="flex flex-col gap-1">
               <span className="text-xs font-semibold text-[#000000]">Email address</span>
               <input
@@ -405,19 +633,38 @@ export function AuthPage({ initialMode = 'signin' }: { initialMode?: 'signin' | 
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
+                autoComplete="username"
                 placeholder="amina@example.co.tz"
                 className="min-h-[44px] px-3 rounded-[8px] border border-[#DBD6CE] text-sm focus:outline-none focus:ring-2 focus:ring-[#369BED]"
               />
             </label>
+            {method === 'password' && (
+              <PasswordField
+                label="Password"
+                value={password}
+                onChange={setPassword}
+                autoComplete="current-password"
+              />
+            )}
 
             <button
               type="submit"
               disabled={busy}
               className="w-full min-h-[46px] rounded-[8px] bg-[#369BED] hover:bg-[#228BE6] disabled:opacity-60 text-[#000000] font-semibold text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
             >
-              <span>Email me a sign-in link</span>
+              <span>{method === 'password' ? 'Sign in' : 'Email me a sign-in link'}</span>
               <ArrowRight className="w-4 h-4" />
             </button>
+            {method === 'password' && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleForgotPassword}
+                className="w-full min-h-[40px] text-sm font-semibold text-[#000000] underline cursor-pointer"
+              >
+                Forgot or never set a password?
+              </button>
+            )}
           </form>
         )}
 
