@@ -1017,7 +1017,7 @@ export function HostListingsPage() {
     setEditAbout(p.about || '');
     setEditPrice(String(p.rooms[0]?.base ?? 0));
     setEditCleaning('0');
-    setEditBedrooms(String(p.rooms[0]?.beds?.length || 1));
+    setEditBedrooms(String(p.bedrooms ?? 1));
     setEditBathrooms(String(parseInt(p.rooms[0]?.bathrooms || '1', 10) || 1));
     setEditMaxGuests(String(p.rooms[0]?.maxGuests ?? 2));
     setEditAmenities(Object.values(p.facilities || {}).flat().join(', '));
@@ -1337,7 +1337,7 @@ export function HostListingsPage() {
           const origImageUrls = prop.imageUrls || [];
           const triggersReview =
             editAbout.trim() !== (prop.about || '').trim() ||
-            Number(editBedrooms) !== (prop.rooms[0]?.beds?.length || 1) ||
+            Number(editBedrooms) !== (prop.bedrooms ?? 1) ||
             Number(editBathrooms) !== (parseInt(prop.rooms[0]?.bathrooms || '1', 10) || 1) ||
             Number(editMaxGuests) !== (prop.rooms[0]?.maxGuests ?? 2) ||
             JSON.stringify(nextAmenities) !== JSON.stringify(origAmenities) ||
