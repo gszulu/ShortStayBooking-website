@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { addDays, audit, issuePropertyNumber, normName, unitNumber } from '../../lib/engine';
+import { bedLines, cleanBedTypes } from '../../lib/beds';
 import {
   appendAuditLog,
   isSafeImageUrl,
@@ -277,7 +278,7 @@ export function AdminProperties() {
                       maxGuests: form.maxGuests,
                       maxAdults: form.maxGuests,
                       bathrooms: `${form.bathrooms} private bathroom(s)`,
-                      beds: [`${Math.max(1, form.bedrooms)} bedroom(s)`],
+                      beds: bedLines(cur.bedTypes, form.bedrooms),
                       amenities: form.amenities,
                     }
                   : r
@@ -470,6 +471,7 @@ export function AdminProperties() {
           keyCollection: 'Details sent after booking.',
           launchDeal: { on: true, pct: 20, left: 3, until: addDays(today, 90) },
           bedrooms: Number(d.bedrooms) || 1,
+          bedTypes: cleanBedTypes(d.bedTypes),
           bathrooms: Number(d.bathrooms) || 1,
           imageUrls: target.photoUrls && target.photoUrls.length ? target.photoUrls : [],
           rooms: [
@@ -485,7 +487,7 @@ export function AdminProperties() {
               maxChildren: 2,
               maxInfants: 1,
               size: 55,
-              beds: [`${d.bedrooms || 1} bedroom(s)`],
+              beds: bedLines(cleanBedTypes(d.bedTypes), Number(d.bedrooms) || 1),
               bathrooms: `${d.bathrooms || 1} bathroom(s)`,
               amenities: ['Free WiFi'],
             },
@@ -1350,6 +1352,16 @@ export function AdminProperties() {
                   {String(previewApp.data?.guests || 2)} guests · {String(previewApp.data?.bedrooms || 1)} bd
                 </span>
               </div>
+              {cleanBedTypes(previewApp.data?.bedTypes).length > 0 && (
+                <div className="px-3.5 py-2 flex justify-between gap-2">
+                  <span className="text-[#475569]">Beds</span>
+                  <span className="font-semibold text-right">
+                    {cleanBedTypes(previewApp.data?.bedTypes).map((line) => (
+                      <span key={line} className="block">{line}</span>
+                    ))}
+                  </span>
+                </div>
+              )}
             </div>
             {previewApp.documents && previewApp.documents.length > 0 && (
               <div className="space-y-1.5">
