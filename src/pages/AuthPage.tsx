@@ -1,31 +1,95 @@
-import React, { useEffect, useState } from 'react';
-import { ArrowRight, Building2, ShieldCheck } from 'lucide-react';
-import { useApp } from '../context/AppContext';
+import React, { useEffect, useRef, useState } from 'react';
+import { ArrowRight, Building2, MailCheck, ShieldCheck } from 'lucide-react';
+import { readEmailLinkRequest, useApp, type EmailLinkRequest } from '../context/AppContext';
 import { isSuperAdminEmail } from '../lib/firebase';
 
-export function AuthPage({ initialMode = 'signin' }: { initialMode?: 'signin' | 'register' }) {
-  const { authIntent, setAuthIntent, go, toast, signInWithGoogle, signInWithEmail, registerWithEmail } = useApp();
-  const [mode, setMode] = useState<'signin' | 'register'>(initialMode);
-  const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
-  const [phone, setPhone] = useState('');
-  const [password, setPassword] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
+export function mapAuthError(err: unknown): string {
+  const msg = err instanceof Error ? err.message : '';
+  if (msg.includes('popup-closed-by-user')) return 'Google sign-in window was closed before completing.';
+  if (msg.includes('popup-blocked')) return 'Popup was blocked by the browser. Please allow popups and try again.';
+  if (msg.includes('unverified-email')) return 'This Google account has no verified email. Use the email link below.';
+  if (msg.includes('operation-not-allowed')) {
+    return 'Email link sign-in is not switched on yet. Please use Continue with Google.';
+  }
+  if (msg.includes('invalid-action-code') || msg.includes('expired-action-code')) {
+    return 'This sign-in link has expired or was already used. Request a new one.';
+  }
+  if (msg.includes('invalid-email')) return 'That email address does not match this sign-in link.';
+  if (msg.includes('too-many-requests') || msg.includes('quota-exceeded')) {
+    return 'Too many attempts. Please wait a few minutes and try again.';
+  }
+  if (msg.includes('user-disabled')) return 'This account has been disabled.';
+  if (msg.includes('network-request-failed')) return 'No connection. Check your internet and try again.';
+  return 'Could not complete sign-in. Please try again.';
+}
+
+const RESEND_SECONDS = 60;
+
+export function EmailLinkSent({ request, onChangeEmail }: { request: EmailLinkRequest; onChangeEmail: () => void }) {
+  const { sendEmailLink, toast } = useApp();
+  const [wait, setWait] = useState(RESEND_SECONDS);
+  const [error, setError] = useState<string | null>(null);
+
+  // The form can be submitted while scrolled down; bring the message into view.
+  useEffect(() => window.scrollTo(0, 0), []);
 
   useEffect(() => {
-    setMode(initialMode);
-    setAuthError(null);
-  }, [initialMode]);
+    if (wait <= 0) return;
+    const timer = window.setTimeout(() => setWait((n) => n - 1), 1000);
+    return () => window.clearTimeout(timer);
+  }, [wait]);
 
-  const finishRedirect = (displayName: string, signedInEmail: string | undefined, isListingFlow: boolean) => {
+  const resend = async () => {
+    setError(null);
+    setWait(RESEND_SECONDS);
+    try {
+      await sendEmailLink(request);
+      toast('New sign-in link sent.');
+    } catch (err) {
+      setError(mapAuthError(err));
+    }
+  };
+
+  return (
+    <div role="status" className="space-y-4 text-center">
+      <MailCheck className="w-10 h-10 mx-auto text-[#15803D]" />
+      <h1 className="font-display text-2xl font-bold text-[#000000]">Check your email</h1>
+      <p className="text-sm text-[#5A6472] leading-relaxed">
+        We sent a sign-in link to <b className="text-[#000000] break-all">{request.email}</b>. Open it on this device to
+        finish signing in. You are not signed in until you do. If it is not there, check your spam folder.
+      </p>
+      {error && (
+        <div role="alert" className="p-3 rounded-[8px] bg-[#FCECEF] text-[#C41E3A] text-xs font-semibold">
+          {error}
+        </div>
+      )}
+      <button
+        type="button"
+        disabled={wait > 0}
+        onClick={() => void resend()}
+        className="w-full min-h-[46px] rounded-[8px] border border-[#DBD6CE] bg-white hover:bg-[#EFEAE1] disabled:opacity-60 text-[#000000] font-semibold text-sm cursor-pointer"
+      >
+        {wait > 0 ? `Send again in ${wait}s` : 'Send a new link'}
+      </button>
+      <button
+        type="button"
+        onClick={onChangeEmail}
+        className="min-h-[40px] text-sm font-semibold text-[#000000] underline cursor-pointer"
+      >
+        Use a different email
+      </button>
+    </div>
+  );
+}
+
+function useFinishSignIn() {
+  const { setAuthIntent, go, toast } = useApp();
+  return (displayName: string, email: string | undefined, isListingFlow: boolean) => {
     setAuthIntent(null);
-    if (isSuperAdminEmail(signedInEmail)) {
+    if (isSuperAdminEmail(email)) {
       toast(`Welcome, ${displayName}`);
       go('admin');
-      return;
-    }
-    if (isListingFlow) {
+    } else if (isListingFlow) {
       toast(`Welcome, ${displayName}. Activate your hosting account to continue.`);
       go('host-activation');
     } else {
@@ -33,29 +97,109 @@ export function AuthPage({ initialMode = 'signin' }: { initialMode?: 'signin' | 
       go('home');
     }
   };
+}
 
-  const mapFirebaseAuthError = (err: unknown): string => {
-    const msg = err instanceof Error ? err.message : 'Authentication failed';
-    if (msg.includes('popup-closed-by-user')) {
-      return 'Google sign-in window was closed before completing.';
+/** Shown when the site is opened from a sign-in link in an email. */
+export function EmailLinkPage() {
+  const { completeEmailLink, dismissEmailLink, go } = useApp();
+  const finish = useFinishSignIn();
+  const [request] = useState(readEmailLinkRequest);
+  const [email, setEmail] = useState('');
+  const [busy, setBusy] = useState(Boolean(request));
+  const [error, setError] = useState<string | null>(null);
+  const started = useRef(false);
+
+  const complete = async (address: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const profile = await completeEmailLink(address);
+      dismissEmailLink();
+      finish(profile.displayName, profile.email || address, Boolean(request?.listing));
+    } catch (err) {
+      setError(mapAuthError(err));
+      setBusy(false);
     }
-    if (msg.includes('popup-blocked')) {
-      return 'Popup was blocked by the browser. Please allow popups and try again.';
-    }
-    if (msg.includes('operation-not-allowed')) {
-      return 'Email/password login is not enabled for this project. Please use Continue with Google above.';
-    }
-    if (msg.includes('invalid-credential') || msg.includes('wrong-password') || msg.includes('user-not-found')) {
-      return 'Invalid email or password. Or sign in with Google above.';
-    }
-    if (msg.includes('email-already-in-use')) {
-      return 'An account with this email already exists. Switch to Sign in.';
-    }
-    if (msg.includes('weak-password')) {
-      return 'Password must be at least 6 characters.';
-    }
-    return 'Could not complete sign-in. Please use Continue with Google or check your details.';
   };
+
+  useEffect(() => {
+    if (!request || started.current) return;
+    started.current = true;
+    void complete(request.email);
+  }, []);
+
+  return (
+    <div className="max-w-[460px] mx-auto px-4 py-10 sm:py-14">
+      <div className="bg-white border border-[#DBD6CE] rounded-[12px] p-6 sm:p-8 shadow-xs space-y-4">
+        <h1 className="font-display text-2xl font-bold text-[#000000]">
+          {busy ? 'Signing you in…' : 'Confirm your email'}
+        </h1>
+        {error && (
+          <div role="alert" className="p-3 rounded-[8px] bg-[#FCECEF] text-[#C41E3A] text-xs font-semibold">
+            {error}
+          </div>
+        )}
+        {!busy && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void complete(email);
+            }}
+            className="space-y-3.5"
+          >
+            <label className="flex flex-col gap-1">
+              <span className="text-xs font-semibold text-[#000000]">
+                Enter the email address this link was sent to
+              </span>
+              <input
+                type="email"
+                required
+                autoComplete="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@example.com"
+                className="min-h-[44px] px-3 rounded-[8px] border border-[#DBD6CE] text-sm focus:outline-none focus:ring-2 focus:ring-[#369BED]"
+              />
+            </label>
+            <button
+              type="submit"
+              className="w-full min-h-[46px] rounded-[8px] bg-[#369BED] hover:bg-[#228BE6] text-[#000000] font-semibold text-sm cursor-pointer"
+            >
+              Finish signing in
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                dismissEmailLink();
+                go('signin');
+              }}
+              className="w-full min-h-[40px] text-sm font-semibold text-[#000000] underline cursor-pointer"
+            >
+              Request a new link
+            </button>
+          </form>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function AuthPage({ initialMode = 'signin' }: { initialMode?: 'signin' | 'register' }) {
+  const { authIntent, signInWithGoogle, sendEmailLink } = useApp();
+  const finishRedirect = useFinishSignIn();
+  const [mode, setMode] = useState<'signin' | 'register'>(initialMode);
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [phone, setPhone] = useState('');
+  const [sent, setSent] = useState<EmailLinkRequest | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setMode(initialMode);
+    setAuthError(null);
+    setSent(null);
+  }, [initialMode]);
 
   const handleGoogleAuth = async () => {
     setBusy(true);
@@ -68,55 +212,47 @@ export function AuthPage({ initialMode = 'signin' }: { initialMode?: 'signin' | 
       });
       finishRedirect(profile.displayName, profile.email, isListingFlow);
     } catch (err: unknown) {
-      setAuthError(mapFirebaseAuthError(err));
+      setAuthError(mapAuthError(err));
     } finally {
       setBusy(false);
     }
   };
 
-  const handleRegister = async (e: React.FormEvent) => {
+  const handleEmailLink = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanName = name.trim();
-    const cleanEmail = email.trim().toLowerCase();
-    const cleanPhone = phone.trim();
-    if (!cleanName || !cleanEmail || password.length < 6) {
-      setAuthError('Enter your full name, valid email, and a password of at least 6 characters.');
-      return;
+    const request: EmailLinkRequest = {
+      email: email.trim().toLowerCase(),
+      listing: authIntent === 'list-property',
+    };
+    if (mode === 'register') {
+      request.name = name.trim();
+      request.phone = phone.trim();
+      if (!request.name) {
+        setAuthError('Enter your full name.');
+        return;
+      }
     }
-
     setBusy(true);
     setAuthError(null);
-    const isListingFlow = authIntent === 'list-property';
     try {
-      const profile = await registerWithEmail(cleanName, cleanEmail, password, cleanPhone);
-      finishRedirect(profile.displayName, profile.email || cleanEmail, isListingFlow);
+      await sendEmailLink(request);
+      setSent(request);
     } catch (err: unknown) {
-      setAuthError(mapFirebaseAuthError(err));
+      setAuthError(mapAuthError(err));
     } finally {
       setBusy(false);
     }
   };
 
-  const handleSignIn = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleanEmail = email.trim().toLowerCase();
-    if (!cleanEmail || !password) {
-      setAuthError('Enter your email and password.');
-      return;
-    }
-
-    setBusy(true);
-    setAuthError(null);
-    const isListingFlow = authIntent === 'list-property';
-    try {
-      const profile = await signInWithEmail(cleanEmail, password);
-      finishRedirect(profile.displayName, profile.email || cleanEmail, isListingFlow);
-    } catch (err: unknown) {
-      setAuthError(mapFirebaseAuthError(err));
-    } finally {
-      setBusy(false);
-    }
-  };
+  if (sent) {
+    return (
+      <div className="max-w-[460px] mx-auto px-4 py-10 sm:py-14">
+        <div className="bg-white border border-[#DBD6CE] rounded-[12px] p-6 sm:p-8 shadow-xs">
+          <EmailLinkSent request={sent} onChangeEmail={() => setSent(null)} />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-[460px] mx-auto px-4 py-10 sm:py-14">
@@ -170,7 +306,7 @@ export function AuthPage({ initialMode = 'signin' }: { initialMode?: 'signin' | 
           </svg>
           <span>
             {busy
-              ? 'Signing in…'
+              ? 'Please wait…'
               : authIntent === 'list-property'
                 ? 'Continue with Google to Host Activation'
                 : 'Continue with Google'}
@@ -212,8 +348,12 @@ export function AuthPage({ initialMode = 'signin' }: { initialMode?: 'signin' | 
           </button>
         </div>
 
+        <p className="text-xs text-[#5A6472]">
+          No password needed. We email you a one-time link each time you sign in.
+        </p>
+
         {mode === 'register' ? (
-          <form onSubmit={handleRegister} className="space-y-3.5">
+          <form onSubmit={handleEmailLink} className="space-y-3.5">
             <label className="flex flex-col gap-1">
               <span className="text-xs font-semibold text-[#000000]">Full name</span>
               <input
@@ -246,30 +386,18 @@ export function AuthPage({ initialMode = 'signin' }: { initialMode?: 'signin' | 
                 className="min-h-[44px] px-3 rounded-[8px] border border-[#DBD6CE] text-sm focus:outline-none focus:ring-2 focus:ring-[#369BED]"
               />
             </label>
-            <label className="flex flex-col gap-1">
-              <span className="text-xs font-semibold text-[#000000]">Password</span>
-              <input
-                type="password"
-                required
-                minLength={6}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Minimum 6 characters"
-                className="min-h-[44px] px-3 rounded-[8px] border border-[#DBD6CE] text-sm focus:outline-none focus:ring-2 focus:ring-[#369BED]"
-              />
-            </label>
 
             <button
               type="submit"
               disabled={busy}
               className="w-full min-h-[46px] rounded-[8px] bg-[#369BED] hover:bg-[#228BE6] disabled:opacity-60 text-[#000000] font-semibold text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
             >
-              <span>{authIntent === 'list-property' ? 'Create account & continue' : 'Create account'}</span>
+              <span>Email me a link to create my account</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </form>
         ) : (
-          <form onSubmit={handleSignIn} className="space-y-3.5">
+          <form onSubmit={handleEmailLink} className="space-y-3.5">
             <label className="flex flex-col gap-1">
               <span className="text-xs font-semibold text-[#000000]">Email address</span>
               <input
@@ -281,24 +409,13 @@ export function AuthPage({ initialMode = 'signin' }: { initialMode?: 'signin' | 
                 className="min-h-[44px] px-3 rounded-[8px] border border-[#DBD6CE] text-sm focus:outline-none focus:ring-2 focus:ring-[#369BED]"
               />
             </label>
-            <label className="flex flex-col gap-1">
-              <span className="text-xs font-semibold text-[#000000]">Password</span>
-              <input
-                type="password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Enter your password"
-                className="min-h-[44px] px-3 rounded-[8px] border border-[#DBD6CE] text-sm focus:outline-none focus:ring-2 focus:ring-[#369BED]"
-              />
-            </label>
 
             <button
               type="submit"
               disabled={busy}
               className="w-full min-h-[46px] rounded-[8px] bg-[#369BED] hover:bg-[#228BE6] disabled:opacity-60 text-[#000000] font-semibold text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
             >
-              <span>{authIntent === 'list-property' ? 'Sign in & continue' : 'Sign in'}</span>
+              <span>Email me a sign-in link</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </form>
