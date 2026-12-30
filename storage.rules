@@ -1,0 +1,26 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Everything not matched below is denied.
+
+    // Host listing photos. Guests view them through the tokenised https address saved on the listing.
+    match /listing-photos/{userId}/{fileName} {
+      allow get: if request.auth != null && (
+        request.auth.uid == userId ||
+        (request.auth.token.email_verified == true && request.auth.token.email == 'gsaga@govalens.com')
+      );
+
+      allow create: if request.auth != null
+        && request.auth.uid == userId
+        && request.auth.token.email_verified == true
+        && fileName.matches('^[a-zA-Z0-9_-]{1,64}[.]jpg$')
+        && request.resource.contentType == 'image/jpeg'
+        && request.resource.size < 5 * 1024 * 1024;
+
+      allow delete: if request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'gsaga@govalens.com';
+    }
+  }
+}
