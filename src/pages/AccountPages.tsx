@@ -89,9 +89,12 @@ export function TripsPage() {
   if (!S.me.signedIn) return <SignedOutPrompt />;
 
   const mine = S.bookings.filter((b) => b.guestId === S.me.userId);
+  // Every booking lands in exactly one group. A checked-in guest stays under Upcoming until the stay is completed.
+  const isPast = (b: (typeof mine)[number]) =>
+    b.status === 'completed' || b.status === 'no_show' || (b.status !== 'checked_in' && b.checkOut <= today);
   const groups = [
-    ['Upcoming', mine.filter((b) => b.status === 'confirmed' && b.checkOut > today)],
-    ['Past', mine.filter((b) => b.status === 'confirmed' && b.checkOut <= today)],
+    ['Upcoming', mine.filter((b) => b.status !== 'cancelled' && !isPast(b))],
+    ['Past', mine.filter((b) => b.status !== 'cancelled' && isPast(b))],
     ['Cancelled', mine.filter((b) => b.status === 'cancelled')],
   ] as const;
 
@@ -134,6 +137,14 @@ export function TripsPage() {
                             <span className="text-[#D90429]">Rate your stay</span>
                           ) : b.status === 'cancelled' ? (
                             <span className="text-[#475569]">Cancelled</span>
+                          ) : b.status === 'no_show' ? (
+                            <span className="text-[#475569]">No-show</span>
+                          ) : b.status === 'checked_in' ? (
+                            <span className="text-[#15803D]">Checked in</span>
+                          ) : b.status === 'completed' ? (
+                            <span className="text-[#0F172A]">Completed</span>
+                          ) : b.status === 'pending' && isPast(b) ? (
+                            <span className="text-[#475569]">Not confirmed</span>
                           ) : b.status === 'pending' || b.payment.escrow === 'unpaid' ? (
                             <span className="text-[#92400E]">Pending payment confirmation</span>
                           ) : (
