@@ -20,7 +20,7 @@ import {
   createFirestoreReview,
   createRefundRequestFirestore,
 } from '../lib/firestoreSync';
-import { ListingCard, ModalSheet, SceneArtwork, fmtDate, fmtTZS } from '../components/ui';
+import { ListingCard, ModalSheet, PropertyPhoto, fmtDate, fmtTZS } from '../components/ui';
 import { CURRENCIES } from '../lib/currencies';
 import { StayPassCard } from './CheckoutPages';
 
@@ -119,7 +119,7 @@ export function TripsPage() {
                       className="bg-white border border-[#E2E8F0] rounded-[20px] p-3 flex items-center gap-4 hover:shadow-sm transition-shadow"
                     >
                       <div className="w-28 aspect-[4/3] rounded-[12px] overflow-hidden shrink-0 bg-[#F1F5F9]">
-                        <SceneArtwork vibe={p.vibe} palette={p.palette} variant={0} />
+                        <PropertyPhoto src={p.imageUrls?.[0]} alt={p.name} vibe={p.vibe} palette={p.palette} variant={0} />
                       </div>
                       <div className="space-y-1">
                         <div className="font-display font-semibold text-lg text-[#0F172A]">{p.name}</div>
