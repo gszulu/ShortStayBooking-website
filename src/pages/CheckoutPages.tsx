@@ -194,6 +194,8 @@ export function StayPassCard({ booking, fresh = false }: { booking: Booking; fre
                   <span className="font-semibold text-[#15803D]">Checked in</span>
                 ) : booking.status === 'completed' ? (
                   <span className="font-semibold text-[#0F172A]">Completed</span>
+                ) : booking.status === 'no_show' ? (
+                  <span className="font-semibold text-[#475569]">No-show</span>
                 ) : (
                   <span className="font-semibold text-[#D90429]">
                     Cancelled{booking.refundTZS ? ` · est. refund ${fmtTZS(booking.refundTZS)}` : ''}
