@@ -237,20 +237,34 @@ function toPublicProperty(data) {
         .slice(0, 12)
     : [];
 
+  const number = typeof data.number === 'string' && data.number.trim() ? data.number.trim().slice(0, 32) : '';
+  const vibe = ['beach', 'safari', 'city', 'culture'].includes(String(data.vibe))
+    ? String(data.vibe)
+    : 'city';
+  const bedTypes = Array.isArray(data.bedTypes)
+    ? data.bedTypes
+        .filter((x) => typeof x === 'string' && x.trim())
+        .map((x) => x.trim().slice(0, 120))
+        .slice(0, 50)
+    : [];
+
   return {
     id,
     name,
+    number,
     type,
     city,
     region,
     area,
     address,
+    vibe,
     currency,
     basePrice: Number.isFinite(basePriceUSD) && basePriceUSD > 0 ? basePriceUSD : 0,
     cleaningFee: Number.isFinite(cleaningFeeUSD) && cleaningFeeUSD >= 0 ? cleaningFeeUSD : 0,
     maxGuests: Number.isFinite(maxGuests) && maxGuests > 0 ? Math.round(maxGuests) : undefined,
     bedrooms: Number.isFinite(bedrooms) && bedrooms >= 0 ? Math.round(bedrooms) : undefined,
     bathrooms: Number.isFinite(bathrooms) && bathrooms > 0 ? Math.round(bathrooms) : undefined,
+    bedTypes,
     quality: Number.isFinite(quality) && quality > 0 ? Math.round(quality) : undefined,
     about,
     amenities,
@@ -258,7 +272,7 @@ function toPublicProperty(data) {
   };
 }
 
-let catalogCache = { expiresAt: 0, properties: [], reviewStats: new Map() };
+let catalogCache = { expiresAt: 0, loaded: false, properties: [], reviewStats: new Map() };
 
 async function runFirestoreQuery(baseUrl, collectionId, fieldPath, value, limitCount) {
   const ctrl = new AbortController();
@@ -315,12 +329,14 @@ async function getPublicCatalog() {
   ]);
 
   const properties = [];
+  let loaded = false;
   if (Array.isArray(propDocs)) {
+    loaded = true;
     for (const d of propDocs) {
       const pub = toPublicProperty(unwrapFirestoreDoc(d));
       if (pub) properties.push(pub);
     }
-  } else if (catalogCache.properties.length > 0) {
+  } else if (catalogCache.loaded) {
     // Keep last known good public catalog briefly if upstream blipped
     catalogCache.expiresAt = now + 10_000;
     return catalogCache;
@@ -342,7 +358,8 @@ async function getPublicCatalog() {
   }
 
   catalogCache = {
-    expiresAt: now + CACHE_TTL_MS,
+    expiresAt: now + (loaded ? CACHE_TTL_MS : 5_000),
+    loaded,
     properties,
     reviewStats,
   };
@@ -382,7 +399,7 @@ function activeTypesFrom(properties) {
   return Array.from(map.entries()).map(([type, count]) => ({ type, count }));
 }
 
-function buildHeadTags({ title, description, canonicalPath, robots, ogImage, jsonLd }) {
+function buildHeadTags({ title, description, canonicalPath, robots, ogImage, jsonLd, bootstrapData }) {
   const canonicalUrl = `${CANONICAL_ORIGIN}${canonicalPath}`;
   const lines = [
     `<title>${escHtml(title)}</title>`,
@@ -405,6 +422,9 @@ function buildHeadTags({ title, description, canonicalPath, robots, ogImage, jso
   if (jsonLd) {
     lines.push(`<script type="application/ld+json">${safeJsonLd(jsonLd)}</script>`);
   }
+  if (bootstrapData) {
+    lines.push(`<script id="__SHORTSTAY_DATA__" type="application/json">${safeJsonLd(bootstrapData)}</script>`);
+  }
   return lines.join('\n    ');
 }
 
@@ -415,6 +435,7 @@ function renderHtmlPage({
   robots = 'index, follow',
   ogImage = '',
   jsonLd = null,
+  bootstrapData = null,
   bodyHtml = '',
 }) {
   let html = indexTemplate;
@@ -424,7 +445,7 @@ function renderHtmlPage({
   html = html.replace(/<meta\s+property="og:[^"]+"[^>]*\/?>/gi, '');
   html = html.replace(/<link\s+rel="canonical"[^>]*\/?>/gi, '');
 
-  const headBlock = buildHeadTags({ title, description, canonicalPath, robots, ogImage, jsonLd });
+  const headBlock = buildHeadTags({ title, description, canonicalPath, robots, ogImage, jsonLd, bootstrapData });
   html = html.replace('</head>', `    ${headBlock}\n  </head>`);
   html = html.replace('<div id="root"></div>', `<div id="root">${bodyHtml}</div>`);
   return html;
@@ -781,7 +802,7 @@ app.get('*', async (req, res) => {
     return sendHtml(res, 200, html, true);
   }
 
-  const { properties, reviewStats } = await getPublicCatalog();
+  const { loaded, properties, reviewStats } = await getPublicCatalog();
 
   if (pathname === '/') {
     const firstImg = properties.find((p) => p.imageUrls[0])?.imageUrls[0] || '';
@@ -790,6 +811,12 @@ app.get('*', async (req, res) => {
       description: HOMEPAGE_DESCRIPTION,
       canonicalPath: '/',
       ogImage: firstImg,
+      bootstrapData: {
+        path: '/',
+        status: loaded ? 'ok' : 'unavailable',
+        notFound: false,
+        properties,
+      },
       bodyHtml: renderHomeBody(properties),
     });
     return sendHtml(res, 200, html, false);
@@ -801,6 +828,12 @@ app.get('*', async (req, res) => {
       description:
         'How bookings, cancellations, city tax, host commissions, and reviews work on ShortStay.com.',
       canonicalPath: '/help',
+      bootstrapData: {
+        path: '/help',
+        status: loaded ? 'ok' : 'unavailable',
+        notFound: false,
+        properties,
+      },
       bodyHtml: renderHelpBody(),
     });
     return sendHtml(res, 200, html, false);
@@ -827,6 +860,12 @@ app.get('*', async (req, res) => {
       description: `Browse ${filtered.length} available stay${filtered.length === 1 ? '' : 's'} on ShortStay.com.`,
       canonicalPath: '/search',
       ogImage: filtered.find((p) => p.imageUrls[0])?.imageUrls[0] || '',
+      bootstrapData: {
+        path: '/search',
+        status: loaded ? 'ok' : 'unavailable',
+        notFound: false,
+        properties,
+      },
       bodyHtml: renderListBody(
         heading,
         `${filtered.length} published propert${filtered.length === 1 ? 'y' : 'ies'}`,
@@ -844,6 +883,12 @@ app.get('*', async (req, res) => {
         description: 'The requested page could not be found on ShortStay.com.',
         canonicalPath: pathname,
         robots: 'noindex, nofollow',
+        bootstrapData: {
+          path: pathname,
+          status: 'not-found',
+          notFound: true,
+          properties: [],
+        },
         bodyHtml: renderNotFoundBody(),
       });
       return sendHtml(res, 404, html, true);
@@ -853,11 +898,38 @@ app.get('*', async (req, res) => {
       (p) => cityToSlug(p.city) === slug || cityToSlug(p.area) === slug
     );
     if (matches.length === 0) {
+      if (!loaded) {
+        const html = renderHtmlPage({
+          title: 'Stays | ShortStay.com',
+          description: 'Loading stays for this destination.',
+          canonicalPath: `/destinations/${encodeURIComponent(slug)}`,
+          robots: 'index, follow',
+          bootstrapData: {
+            path: pathname,
+            status: 'unavailable',
+            notFound: false,
+            properties: [],
+          },
+          bodyHtml: renderListBody(
+            'Loading destination',
+            'Please try again in a moment.',
+            []
+          ),
+        });
+        res.set('Retry-After', '30');
+        return sendHtml(res, 503, html, false);
+      }
       const html = renderHtmlPage({
         title: 'Destination Not Found | ShortStay.com',
         description: 'No published stays were found for this destination.',
         canonicalPath: `/destinations/${encodeURIComponent(slug)}`,
         robots: 'noindex, nofollow',
+        bootstrapData: {
+          path: pathname,
+          status: 'not-found',
+          notFound: true,
+          properties: [],
+        },
         bodyHtml: renderNotFoundBody(),
       });
       return sendHtml(res, 404, html, true);
@@ -868,6 +940,13 @@ app.get('*', async (req, res) => {
       description: `Browse ${matches.length} available apartment${matches.length === 1 ? '' : 's'}, villa${matches.length === 1 ? '' : 's'} and short stays in ${cityName}. Compare nightly prices in USD and TZS.`,
       canonicalPath: `/destinations/${encodeURIComponent(cityToSlug(cityName))}`,
       ogImage: matches.find((p) => p.imageUrls[0])?.imageUrls[0] || '',
+      bootstrapData: {
+        path: pathname,
+        status: 'ok',
+        notFound: false,
+        city: cityName,
+        properties: matches,
+      },
       bodyHtml: renderListBody(
         `Stays in ${cityName}`,
         `${matches.length} available propert${matches.length === 1 ? 'y' : 'ies'} in ${cityName}.`,
@@ -885,6 +964,12 @@ app.get('*', async (req, res) => {
         description: 'The requested page could not be found on ShortStay.com.',
         canonicalPath: pathname,
         robots: 'noindex, nofollow',
+        bootstrapData: {
+          path: pathname,
+          status: 'not-found',
+          notFound: true,
+          properties: [],
+        },
         bodyHtml: renderNotFoundBody(),
       });
       return sendHtml(res, 404, html, true);
@@ -892,11 +977,38 @@ app.get('*', async (req, res) => {
     const slug = decodeSafe(rawSlug);
     const prop = properties.find((p) => p.id === slug);
     if (!prop) {
+      if (!loaded) {
+        const html = renderHtmlPage({
+          title: 'ShortStay.com',
+          description: 'Listing details are temporarily unavailable.',
+          canonicalPath: `/stays/${encodeURIComponent(slug)}`,
+          robots: 'index, follow',
+          bootstrapData: {
+            path: pathname,
+            status: 'unavailable',
+            notFound: false,
+            properties: [],
+          },
+          bodyHtml: renderListBody(
+            'Loading listing',
+            'Listing details are temporarily unavailable. Please try again in a moment.',
+            []
+          ),
+        });
+        res.set('Retry-After', '30');
+        return sendHtml(res, 503, html, false);
+      }
       const html = renderHtmlPage({
         title: 'Listing Not Found | ShortStay.com',
         description: 'This listing could not be found or is no longer available.',
         canonicalPath: `/stays/${encodeURIComponent(slug)}`,
         robots: 'noindex, nofollow',
+        bootstrapData: {
+          path: pathname,
+          status: 'not-found',
+          notFound: true,
+          properties: [],
+        },
         bodyHtml: renderNotFoundBody(),
       });
       return sendHtml(res, 404, html, true);
@@ -912,6 +1024,12 @@ app.get('*', async (req, res) => {
       canonicalPath: `/stays/${encodeURIComponent(prop.id)}`,
       ogImage: prop.imageUrls[0] || '',
       jsonLd,
+      bootstrapData: {
+        path: pathname,
+        status: 'ok',
+        notFound: false,
+        properties: [prop],
+      },
       bodyHtml: renderPropertyBody(prop),
     });
     return sendHtml(res, 200, html, false);
@@ -923,6 +1041,12 @@ app.get('*', async (req, res) => {
     description: 'The requested page could not be found on ShortStay.com.',
     canonicalPath: pathname,
     robots: 'noindex, nofollow',
+    bootstrapData: {
+      path: pathname,
+      status: 'not-found',
+      notFound: true,
+      properties: [],
+    },
     bodyHtml: renderNotFoundBody(),
   });
   return sendHtml(res, 404, html, true);

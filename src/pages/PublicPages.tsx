@@ -71,7 +71,7 @@ const PROPERTY_TYPES: { id: PropertyType; label: string; Icon: React.FC<{ classN
 ];
 
 export function HomePage() {
-  const { S, q, setQ, today, go, setAuthIntent } = useApp();
+  const { S, q, setQ, today, go, setAuthIntent, publicCatalogStatus } = useApp();
   const lang = S.me.lang;
 
   const content = S.content || {
@@ -241,9 +241,13 @@ export function HomePage() {
                 <ListingCard key={p.id} p={p} S={S} best={bestFor(p.id)} />
               ))}
             </div>
-          ) : (
+          ) : publicCatalogStatus === 'loaded' ? (
             <div className="bg-white rounded-[12px] border border-[#DBD6CE] p-6 text-sm text-[#5A6472]">
               No stays are currently open for booking. Approved listings will appear here once published.
+            </div>
+          ) : (
+            <div className="bg-white rounded-[12px] border border-[#DBD6CE] p-6 text-sm text-[#5A6472]">
+              Loading available stays…
             </div>
           )}
         </section>
@@ -300,7 +304,7 @@ export function HomePage() {
 }
 
 export function SearchPage({ cityParam }: { cityParam?: string } = {}) {
-  const { S, q, setQ, today, go } = useApp();
+  const { S, q, setQ, today, go, publicCatalogStatus, isDestinationConfirmedMissing } = useApp();
   const [budget, setBudget] = useState(400);
   const [freeCancel, setFreeCancel] = useState(false);
   const [breakfast, setBreakfast] = useState(false);
@@ -842,6 +846,16 @@ export function SearchPage({ cityParam }: { cityParam?: string } = {}) {
                 );
               })}
             </div>
+          ) : cityParam && !isDestinationConfirmedMissing(cityParam) ? (
+            <div className="bg-white border border-[#DBD6CE] rounded-[24px] p-12 text-center space-y-3">
+              <h3 className="font-display text-xl font-semibold">Loading stays…</h3>
+              <p className="text-sm text-[#5A6472]">Checking available properties in {resolvedCity || 'this destination'}.</p>
+            </div>
+          ) : publicCatalogStatus !== 'loaded' && budget === 400 && !freeCancel && !breakfast && !wifi && !parking && !pool && !types.length && !minScore ? (
+            <div className="bg-white border border-[#DBD6CE] rounded-[24px] p-12 text-center space-y-3">
+              <h3 className="font-display text-xl font-semibold">Loading stays…</h3>
+              <p className="text-sm text-[#5A6472]">Checking available properties right now.</p>
+            </div>
           ) : (
             <div className="bg-white border border-[#DBD6CE] rounded-[24px] p-12 text-center space-y-3">
               <h3 className="font-display text-xl font-semibold">No stays match</h3>
@@ -888,7 +902,18 @@ function PinMapBox({ lat, lng, title }: { lat: number; lng: number; title: strin
 }
 
 export function PropertyPage({ id }: { id: string }) {
-  const { S, q, setQ, today, setCo, go, updateState, toast, setGuestModalOpen } = useApp();
+  const {
+    S,
+    q,
+    setQ,
+    today,
+    setCo,
+    go,
+    updateState,
+    toast,
+    setGuestModalOpen,
+    isPropertyConfirmedMissing,
+  } = useApp();
   const p = S.properties.find((x) => x.id === id);
 
   const [selectedRoom, setSelectedRoom] = useState<string>(() => p?.rooms[0]?.id || '');
@@ -896,12 +921,28 @@ export function PropertyPage({ id }: { id: string }) {
   const [galleryOpen, setGalleryOpen] = useState(false);
 
   if (!p) {
+    if (isPropertyConfirmedMissing(id)) {
+      return (
+        <div className="max-w-[1280px] mx-auto px-4 py-12">
+          <div className="bg-white border border-[#DBD6CE] rounded-[24px] p-12 text-center space-y-3">
+            <h1 className="font-display text-2xl font-bold">Listing not found</h1>
+            <a href="/search" className="inline-block px-5 py-2.5 rounded-full bg-[#369BED] hover:bg-[#228BE6] text-[#000000] font-semibold">
+              Back to search
+            </a>
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div className="max-w-[1280px] mx-auto px-4 py-12">
         <div className="bg-white border border-[#DBD6CE] rounded-[24px] p-12 text-center space-y-3">
-          <h2 className="font-display text-2xl font-bold">Listing not found</h2>
-          <a href="/search" className="inline-block px-5 py-2.5 rounded-full bg-[#369BED] hover:bg-[#228BE6] text-[#000000] font-semibold">
-            Back to search
+          <h1 className="font-display text-2xl font-bold">Loading listing details…</h1>
+          <p className="text-sm text-[#5A6472]">
+            Please wait a moment while we load the latest availability and details.
+          </p>
+          <a href="/search" className="inline-block px-5 py-2.5 rounded-full border border-[#DBD6CE] text-[#000000] font-semibold text-sm">
+            Browse stays
           </a>
         </div>
       </div>

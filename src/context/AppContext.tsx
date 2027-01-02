@@ -38,6 +38,7 @@ import {
   type UserProfileBundle,
 } from '../lib/firestoreSync';
 import { seed } from '../lib/seed';
+import { readSsrBootstrap } from '../lib/ssrData';
 import {
   CANONICAL_ORIGIN,
   HOMEPAGE_DESCRIPTION,
@@ -276,6 +277,9 @@ interface AppContextValue {
   myComplaints: Complaint[];
   myRefunds: RefundRequest[];
   adminLoading: boolean;
+  publicCatalogStatus: 'idle' | 'loading' | 'loaded' | 'error';
+  isPropertyConfirmedMissing: (id: string) => boolean;
+  isDestinationConfirmedMissing: (citySlug: string) => boolean;
   refreshAdminData: () => Promise<void>;
   signInWithGoogle: (opts?: GoogleSignInOptions) => Promise<UserProfileBundle>;
   signInWithPassword: (email: string, password: string) => Promise<UserProfileBundle>;
@@ -303,6 +307,10 @@ function loadInitialState(today: string): AppState {
   const prefs = loadPrefs(today);
   const s = seed(today);
   s.seededFor = today;
+  const ssr = readSsrBootstrap();
+  if (ssr.properties.length > 0) {
+    s.properties = ssr.properties;
+  }
   if (prefs.currency) s.me.currency = prefs.currency;
   if (prefs.lang) s.me.lang = prefs.lang;
   if (prefs.wishlist) s.wishlist = prefs.wishlist;
@@ -311,15 +319,21 @@ function loadInitialState(today: string): AppState {
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [today] = useState(() => E.localToday());
+  const [ssrBoot] = useState(() => readSsrBootstrap());
   const [S, setS] = useState<AppState>(() => loadInitialState(today));
   const [route, setRoute] = useState<RouteState>(() => parseLocation());
+  const [publicCatalogStatus, setPublicCatalogStatus] = useState<'idle' | 'loading' | 'loaded' | 'error'>(
+    'idle'
+  );
+  const [ssrNotFoundPath] = useState<string | null>(() => (ssrBoot.notFound ? ssrBoot.path || window.location.pathname : null));
   const [q, setQ] = useState<SearchQuery>(() => {
     const prefs = loadPrefs(today);
     const initRoute = parseLocation();
     const params = new URLSearchParams(window.location.search);
+    const knownCities = ssrBoot.properties.map((p) => p.city);
     const initialDest =
       initRoute.name === 'destinations' && initRoute.param
-        ? slugToCityLabel(initRoute.param)
+        ? ssrBoot.city || slugToCityLabel(initRoute.param, knownCities)
         : params.get('dest') ?? 'Dar es Salaam';
     return {
       dest: initialDest,
@@ -489,36 +503,74 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return () => clearInterval(id);
   }, []);
 
-  // Load public listings, availability overrides, and published reviews from Firestore on boot
+  // Load public listings, availability overrides, and published reviews from Firestore on boot.
+  // Never wipe SSR-hydrated listings or crash the page if Firestore fails, times out, or is blocked; retry quietly.
   useEffect(() => {
     let active = true;
-    (async () => {
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    const retryDelays = [4000, 10000, 25000];
+
+    const loadPublicData = async (attempt: number) => {
+      if (!active) return;
+      if (attempt === 0) {
+        setPublicCatalogStatus((prev) => (prev === 'loaded' ? prev : 'loading'));
+      }
       try {
-        const [remoteProps, remoteReviews, remoteAvail] = await Promise.all([
+        const [propsRes, reviewsRes, availRes] = await Promise.allSettled([
           fetchPublicProperties(),
           fetchPublishedReviews(today),
           fetchAllAvailability(),
         ]);
         if (!active) return;
-        updateState((draft) => {
-          const propMap = new Map(draft.properties.map((p) => [p.id, p]));
-          for (const rp of remoteProps) propMap.set(rp.id, rp);
-          draft.properties = Array.from(propMap.values());
 
-          const revMap = new Map(draft.reviews.map((r) => [r.ref, r]));
-          for (const rr of remoteReviews) revMap.set(rr.ref, rr);
-          draft.reviews = Array.from(revMap.values());
+        const remoteProps = propsRes.status === 'fulfilled' ? propsRes.value : null;
+        const remoteReviews = reviewsRes.status === 'fulfilled' ? reviewsRes.value : null;
+        const remoteAvail = availRes.status === 'fulfilled' ? availRes.value : null;
 
-          draft.availability = { ...draft.availability, ...remoteAvail };
-        });
-      } catch (err) {
-        if (active && err instanceof Error) {
-          setFatalError(err);
+        if (remoteProps || remoteReviews || remoteAvail) {
+          updateState((draft) => {
+            if (remoteProps) {
+              const propMap = new Map(draft.properties.map((p) => [p.id, p]));
+              for (const rp of remoteProps) propMap.set(rp.id, rp);
+              draft.properties = Array.from(propMap.values());
+            }
+            if (remoteReviews) {
+              const revMap = new Map(draft.reviews.map((r) => [r.ref, r]));
+              for (const rr of remoteReviews) revMap.set(rr.ref, rr);
+              draft.reviews = Array.from(revMap.values());
+            }
+            if (remoteAvail) {
+              draft.availability = { ...draft.availability, ...remoteAvail };
+            }
+          });
+        }
+
+        if (remoteProps) {
+          setPublicCatalogStatus('loaded');
+        } else {
+          setPublicCatalogStatus('error');
+          if (attempt < retryDelays.length) {
+            retryTimer = setTimeout(() => {
+              void loadPublicData(attempt + 1);
+            }, retryDelays[attempt]);
+          }
+        }
+      } catch {
+        if (!active) return;
+        setPublicCatalogStatus('error');
+        if (attempt < retryDelays.length) {
+          retryTimer = setTimeout(() => {
+            void loadPublicData(attempt + 1);
+          }, retryDelays[attempt]);
         }
       }
-    })();
+    };
+
+    void loadPublicData(0);
+
     return () => {
       active = false;
+      if (retryTimer) clearTimeout(retryTimer);
     };
   }, [today, updateState]);
 
@@ -947,6 +999,33 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const zone = zoneOf(route.name);
 
+  const isPropertyConfirmedMissing = useCallback(
+    (id: string) => {
+      if (S.properties.some((p) => p.id === id)) return false;
+      const expectedPath = `/stays/${encodeURIComponent(id)}`;
+      if (ssrNotFoundPath && (ssrNotFoundPath === window.location.pathname || ssrNotFoundPath === expectedPath)) {
+        return true;
+      }
+      return publicCatalogStatus === 'loaded';
+    },
+    [S.properties, ssrNotFoundPath, publicCatalogStatus]
+  );
+
+  const isDestinationConfirmedMissing = useCallback(
+    (citySlug: string) => {
+      const normalized = cityToSlug(citySlug);
+      const hasMatch = S.properties.some(
+        (p) => p.status === 'open' && (cityToSlug(p.city) === normalized || cityToSlug(p.area) === normalized)
+      );
+      if (hasMatch) return false;
+      if (ssrNotFoundPath && ssrNotFoundPath === window.location.pathname) {
+        return true;
+      }
+      return publicCatalogStatus === 'loaded';
+    },
+    [S.properties, ssrNotFoundPath, publicCatalogStatus]
+  );
+
   useEffect(() => {
     const openProps = S.properties.filter((p) => p.status === 'open');
     const knownCities = Array.from(new Set(openProps.map((p) => p.city)));
@@ -956,6 +1035,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     let description = HOMEPAGE_DESCRIPTION;
     let canonicalPath = '/';
     let ogImage = '';
+    let effectiveNoindex = noindex;
 
     if (zone === 'admin') {
       title = 'ShortStay Extranet · Partner & Admin Console';
@@ -974,10 +1054,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         description = (p.about || `${p.type} in ${p.area}, ${p.city}.`).replace(/\s+/g, ' ').trim().slice(0, 160);
         canonicalPath = `/stays/${encodeURIComponent(p.id)}`;
         ogImage = p.imageUrls?.[0] || '';
-      } else {
+      } else if (isPropertyConfirmedMissing(route.param)) {
         title = 'Listing Not Found | ShortStay.com';
         description = 'This listing could not be found on ShortStay.com.';
         canonicalPath = `/stays/${encodeURIComponent(route.param)}`;
+        effectiveNoindex = true;
+      } else {
+        // Keep server-rendered metadata while loading or retrying
+        return;
       }
     } else if (route.name === 'destinations') {
       const cityName = slugToCityLabel(route.param, knownCities);
@@ -989,6 +1073,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         (p) => cityToSlug(p.city) === slug && p.imageUrls?.[0]
       )?.imageUrls?.[0];
       if (matchImg) ogImage = matchImg;
+      if (isDestinationConfirmedMissing(slug)) {
+        effectiveNoindex = true;
+      }
     } else if (route.name === 'search') {
       title = 'Search Stays in Tanzania | ShortStay.com';
       description = 'Search available serviced apartments, villas and short stays across Tanzania.';
@@ -1010,7 +1097,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const canonicalUrl = `${CANONICAL_ORIGIN}${canonicalPath}`;
     document.title = title;
     setMetaTag('name', 'description', description);
-    setMetaTag('name', 'robots', noindex ? 'noindex, nofollow' : 'index, follow');
+    setMetaTag('name', 'robots', effectiveNoindex ? 'noindex, nofollow' : 'index, follow');
     setMetaTag('property', 'og:title', title);
     setMetaTag('property', 'og:description', description);
     setMetaTag('property', 'og:url', canonicalUrl);
@@ -1021,7 +1108,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setMetaTag('name', 'twitter:image', ogImage);
     }
     setCanonicalLink(canonicalUrl);
-  }, [route.name, route.param, zone, S.properties]);
+  }, [route.name, route.param, zone, S.properties, isPropertyConfirmedMissing, isDestinationConfirmedMissing]);
 
   return (
     <AppContext.Provider
@@ -1060,6 +1147,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         myComplaints,
         myRefunds,
         adminLoading,
+        publicCatalogStatus,
+        isPropertyConfirmedMissing,
+        isDestinationConfirmedMissing,
         refreshAdminData,
         signInWithGoogle,
         signInWithPassword,
