@@ -245,7 +245,7 @@ export function ListingCard({
   return (
     <article className="group bg-white border border-[#DBD6CE] rounded-[12px] overflow-hidden shadow-xs hover:shadow-md hover:-translate-y-0.5 transition-all duration-150 flex flex-col">
       <div className="relative">
-        <a href={`#stay-${p.id}`} className="block relative aspect-[4/3] overflow-hidden bg-[#EFEAE1]">
+        <a href={`/stays/${encodeURIComponent(p.id)}`} className="block relative aspect-[4/3] overflow-hidden bg-[#EFEAE1]">
           <PropertyPhoto src={p.imageUrls?.[0]} alt={p.name} vibe={p.vibe} palette={p.palette} variant={0} />
         </a>
         <button
@@ -260,7 +260,7 @@ export function ListingCard({
         </button>
       </div>
 
-      <a href={`#stay-${p.id}`} className="p-4 flex-1 flex flex-col justify-between gap-3">
+      <a href={`/stays/${encodeURIComponent(p.id)}`} className="p-4 flex-1 flex flex-col justify-between gap-3">
         <div className="space-y-1.5">
           <div className="flex items-start justify-between gap-2">
             <div>

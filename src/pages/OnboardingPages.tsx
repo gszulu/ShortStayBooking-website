@@ -288,7 +288,7 @@ export function HostActivationPage() {
                 {activating ? 'Activating…' : 'Activate Hosting Account & Register Property'}
               </button>
               <a
-                href="#home"
+                href="/"
                 className="min-h-[46px] px-5 rounded-[8px] border border-[#CBD5E1] text-sm font-semibold text-[#0F172A] inline-flex items-center hover:bg-[#F8FAFC]"
               >
                 Back to stays
@@ -310,7 +310,7 @@ export function HostActivationPage() {
               {S.draft ? 'Continue property registration' : 'Register a new property'}
             </button>
             <a
-              href="#host"
+              href="/host"
               className="min-h-[46px] px-5 rounded-[8px] border border-[#CBD5E1] text-sm font-semibold text-[#0F172A] inline-flex items-center hover:bg-[#F8FAFC]"
             >
               Open Host dashboard
@@ -653,7 +653,7 @@ export function HostOnboardingPage() {
         <span className="text-[#475569]">
           {d.saved ? `Saved ${d.saved}` : 'Auto-saves per field'} ·{' '}
           <a
-            href="#host"
+            href="/host"
             onClick={() => {
               if (firebaseUser) {
                 void saveOnboardingDraftToFirestore(firebaseUser.uid, d).catch(() => {});

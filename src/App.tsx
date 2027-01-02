@@ -37,6 +37,7 @@ import {
 } from './pages/HostPages';
 import { HostActivationPage, HostOnboardingPage, ListPropertyLandingPage } from './pages/OnboardingPages';
 import { AdminExtranetPage } from './pages/AdminPages';
+import { cityToSlug, routeToPath } from './lib/routes';
 
 function Header() {
   const {
@@ -78,10 +79,10 @@ function Header() {
       <header className="sticky top-0 z-30 bg-[#FAFAFA]/90 backdrop-blur border-b border-[#E2E8F0]">
         <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-4">
-            <a href="#home" className="font-display text-xl font-bold whitespace-nowrap shrink-0 text-[#003B95]">
+            <a href="/" className="font-display text-xl font-bold whitespace-nowrap shrink-0 text-[#003B95]">
               ShortStay.com
             </a>
-            <a href="#home" className="hidden sm:inline text-xs font-semibold text-[#475569] hover:text-[#0F172A]">
+            <a href="/" className="hidden sm:inline text-xs font-semibold text-[#475569] hover:text-[#0F172A]">
               Guest site
             </a>
           </div>
@@ -99,14 +100,14 @@ function Header() {
               ))}
             </select>
             <a
-              href="#host-inbox"
+              href="/host/inbox"
               className="hidden md:inline-flex items-center gap-1.5 px-3 py-2 text-sm font-semibold text-[#0F172A] hover:underline whitespace-nowrap"
             >
               <MessageSquare className="w-4 h-4" />
               Inbox
             </a>
             <a
-              href="#profile"
+              href="/profile"
               className="hidden md:inline-flex items-center gap-1.5 px-3 py-2 text-sm font-semibold text-[#0F172A] hover:underline whitespace-nowrap"
             >
               <User className="w-4 h-4" />
@@ -131,7 +132,7 @@ function Header() {
   return (
     <header className="sticky top-0 z-30 bg-[#EFEAE1]/95 backdrop-blur-md text-[#000000] border-b border-black/15">
       <div className="max-w-[1140px] mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
-        <a href="#home" className="font-display text-xl sm:text-2xl font-bold text-[#000000] whitespace-nowrap shrink-0">
+        <a href="/" className="font-display text-xl sm:text-2xl font-bold text-[#000000] whitespace-nowrap shrink-0">
           ShortStay<span className="text-[#369BED]">.com</span>
         </a>
 
@@ -188,7 +189,7 @@ function Header() {
                 </button>
               ) : (
                 <a
-                  href="#host"
+                  href="/host"
                   className="min-h-[38px] px-3.5 rounded-[4px] bg-[#369BED] hover:bg-[#228BE6] text-[#000000] text-xs sm:text-sm font-semibold inline-flex items-center whitespace-nowrap shrink-0 transition-colors"
                 >
                   Host dashboard
@@ -205,7 +206,7 @@ function Header() {
                 </button>
               )}
               <a
-                href="#trips"
+                href="/trips"
                 className="min-h-[38px] px-3 rounded-[4px] border border-black/15 bg-white text-[#000000] hover:bg-[#E6F3FD] text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
               >
                 <User className="w-4 h-4" />
@@ -266,7 +267,7 @@ function MobileTabBar() {
         return (
           <a
             key={href}
-            href={`#${href}`}
+            href={routeToPath(href)}
             className={`flex-1 flex flex-col items-center gap-0.5 py-1 text-[11px] font-semibold ${
               active ? 'text-[#000000]' : 'text-[#5A6472]'
             }`}
@@ -282,6 +283,15 @@ function MobileTabBar() {
 
 function Footer() {
   const { S, go, setAuthIntent, firebaseUser } = useApp();
+  const activeDestinations = Array.from(
+    new Set(
+      S.properties
+        .filter((p) => p.status === 'open')
+        .map((p) => p.city.trim())
+        .filter(Boolean)
+    )
+  ).sort((a, b) => a.localeCompare(b));
+
   return (
     <footer className="bg-[#000000] text-[#EFEAE1] border-t border-[#EFEAE1]/20 mt-12 pt-10 pb-24 sm:pb-10">
       <div className="max-w-[1140px] mx-auto px-4 sm:px-6 lg:px-8">
@@ -294,21 +304,20 @@ function Footer() {
               Book apartments, villas and lodges across Tanzania.
             </p>
           </div>
-          <div className="space-y-1.5 text-sm">
-            <h4 className="font-display font-semibold text-[#EFEAE1]/60 mb-2">Destinations</h4>
-            <a href="#search" className="block hover:text-[#369BED] transition-colors">
-              Dar es Salaam
-            </a>
-            <a href="#search" className="block hover:text-[#369BED] transition-colors">
-              Zanzibar
-            </a>
-            <a href="#search" className="block hover:text-[#369BED] transition-colors">
-              Arusha
-            </a>
-            <a href="#search" className="block hover:text-[#369BED] transition-colors">
-              Moshi
-            </a>
-          </div>
+          {activeDestinations.length > 0 && (
+            <div className="space-y-1.5 text-sm">
+              <h4 className="font-display font-semibold text-[#EFEAE1]/60 mb-2">Destinations</h4>
+              {activeDestinations.map((city) => (
+                <a
+                  key={city}
+                  href={`/destinations/${cityToSlug(city)}`}
+                  className="block hover:text-[#369BED] transition-colors"
+                >
+                  {city}
+                </a>
+              ))}
+            </div>
+          )}
           <div className="space-y-1.5 text-sm">
             <h4 className="font-display font-semibold text-[#EFEAE1]/60 mb-2">Hosts &amp; Partners</h4>
             <button
@@ -330,20 +339,20 @@ function Footer() {
                 : 'List your property'}
             </button>
             {S.me.signedIn && firebaseUser && S.me.hostActivated && (
-              <a href="#host" className="block hover:text-[#369BED] transition-colors">
+              <a href="/host" className="block hover:text-[#369BED] transition-colors">
                 Host extranet
               </a>
             )}
           </div>
           <div className="space-y-1.5 text-sm">
             <h4 className="font-display font-semibold text-[#EFEAE1]/60 mb-2">Support</h4>
-            <a href="#help" className="block hover:text-[#369BED] transition-colors">
+            <a href="/help" className="block hover:text-[#369BED] transition-colors">
               Help centre
             </a>
-            <a href="#help" className="block hover:text-[#369BED] transition-colors">
+            <a href="/help" className="block hover:text-[#369BED] transition-colors">
               Cancellation options
             </a>
-            <a href="#profile" className="block hover:text-[#369BED] transition-colors">
+            <a href="/profile" className="block hover:text-[#369BED] transition-colors">
               Account &amp; preferences
             </a>
           </div>
@@ -377,8 +386,9 @@ function RouterView() {
     case 'auth':
       return <AuthPage initialMode="signin" />;
     case 'search':
-    case 'destinations':
       return <SearchPage />;
+    case 'destinations':
+      return <SearchPage cityParam={route.param} />;
     case 'stay':
       return <PropertyPage key={route.param} id={route.param} />;
     case 'help':
@@ -436,8 +446,32 @@ function RouterView() {
     case 'admin-settings':
     case 'admin-audit':
       return <AdminExtranetPage curRoute={route.name} />;
+    case 'not-found':
     default:
-      return <HomePage />;
+      return (
+        <div className="max-w-[720px] mx-auto px-4 py-16">
+          <div className="bg-white border border-[#DBD6CE] rounded-[24px] p-10 text-center space-y-4">
+            <h1 className="font-display text-3xl font-bold text-[#000000]">Page not found</h1>
+            <p className="text-sm text-[#5A6472]">
+              The page you requested does not exist or may have moved.
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+              <a
+                href="/"
+                className="min-h-[42px] px-5 rounded-[6px] bg-[#369BED] hover:bg-[#228BE6] text-[#000000] font-semibold text-sm inline-flex items-center"
+              >
+                Back to home
+              </a>
+              <a
+                href="/search"
+                className="min-h-[42px] px-5 rounded-[6px] border border-[#000000] text-[#000000] hover:bg-[#000000] hover:text-[#EFEAE1] font-semibold text-sm inline-flex items-center"
+              >
+                Browse stays
+              </a>
+            </div>
+          </div>
+        </div>
+      );
   }
 }
 

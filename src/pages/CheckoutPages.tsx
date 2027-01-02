@@ -228,7 +228,7 @@ export function StayPassCard({ booking, fresh = false }: { booking: Booking; fre
             Cancel booking
           </button>
           <a
-            href="#messages"
+            href="/messages"
             className="min-h-[42px] px-4 rounded-full border border-[#E2E8F0] bg-white text-sm font-semibold inline-flex items-center justify-center gap-2 hover:bg-[#F1F5F9]"
           >
             <MessageSquare className="w-4 h-4" />
@@ -246,11 +246,11 @@ export function StayPassCard({ booking, fresh = false }: { booking: Booking; fre
       )}
 
       <div className="flex items-center justify-center gap-3 text-sm pt-1">
-        <a href="#trips" className="text-[#D90429] font-semibold">
+        <a href="/trips" className="text-[#D90429] font-semibold">
           My trips
         </a>
         <span className="text-[#94A3B8]">·</span>
-        <a href="#home" className="text-[#D90429] font-semibold">
+        <a href="/" className="text-[#D90429] font-semibold">
           Back to start
         </a>
       </div>
@@ -291,7 +291,7 @@ export function CheckoutPage() {
         <div className="bg-white border-2 border-[#DBD6CE] rounded-[20px] p-12 text-center space-y-3">
           <h2 className="font-display text-2xl font-bold text-[#000000]">Nothing selected yet</h2>
           <p className="text-sm font-medium text-[#374151]">Pick a stay and press “I&apos;ll reserve”.</p>
-          <a href="#search" className="inline-block px-6 py-3 rounded-full bg-[#369BED] hover:bg-[#228BE6] text-[#000000] font-bold">
+          <a href="/search" className="inline-block px-6 py-3 rounded-full bg-[#369BED] hover:bg-[#228BE6] text-[#000000] font-bold">
             Find a stay
           </a>
         </div>
@@ -527,7 +527,7 @@ export function CheckoutPage() {
                           Book as a guest right away, or sign in for <b className="font-bold">member prices (−{S.config.memberPct}%)</b>.
                         </span>
                         <a
-                          href="#signin"
+                          href="/signin"
                           className="min-h-[38px] px-4 rounded-full bg-[#000000] text-[#EFEAE1] hover:bg-[#222222] font-bold text-sm inline-flex items-center"
                         >
                           Sign in
@@ -940,10 +940,10 @@ export function PayPage() {
             The dates were released after {S.config.holdMinutes} minutes so other guests could book them.
           </p>
           <div className="flex justify-center gap-3">
-            <a href="#checkout" className="min-h-[44px] px-5 rounded-full bg-[#369BED] hover:bg-[#228BE6] text-[#000000] font-bold inline-flex items-center">
+            <a href="/checkout" className="min-h-[44px] px-5 rounded-full bg-[#369BED] hover:bg-[#228BE6] text-[#000000] font-bold inline-flex items-center">
               Try again
             </a>
-            <a href="#search" className="min-h-[44px] px-5 rounded-full border-2 border-[#000000] text-[#000000] font-bold inline-flex items-center">
+            <a href="/search" className="min-h-[44px] px-5 rounded-full border-2 border-[#000000] text-[#000000] font-bold inline-flex items-center">
               Back to search
             </a>
           </div>
@@ -1062,7 +1062,7 @@ export function PayPage() {
             <p className="text-sm font-medium text-[#374151]">{failInfo[1]}</p>
             {co.fail === 'taken' ? (
               <a
-                href={`#stay-${co.propertyId}`}
+                href={`/stays/${encodeURIComponent(co.propertyId)}`}
                 className="w-full min-h-[46px] rounded-full bg-[#369BED] hover:bg-[#228BE6] text-[#000000] font-bold inline-flex items-center justify-center"
               >
                 Choose new dates
@@ -1196,7 +1196,7 @@ export function BookedPage({ bookingRef }: { bookingRef: string }) {
       <div className="max-w-[560px] mx-auto px-4 py-12">
         <div className="bg-white border-2 border-[#DBD6CE] rounded-[20px] p-10 text-center space-y-3">
           <h2 className="font-display text-2xl font-bold text-[#000000]">Booking not found</h2>
-          <a href="#trips" className="inline-block px-6 py-2.5 rounded-full bg-[#369BED] hover:bg-[#228BE6] text-[#000000] font-bold">
+          <a href="/trips" className="inline-block px-6 py-2.5 rounded-full bg-[#369BED] hover:bg-[#228BE6] text-[#000000] font-bold">
             My trips
           </a>
         </div>

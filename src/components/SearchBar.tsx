@@ -136,27 +136,37 @@ export function SearchBar({ compact = false }: { compact?: boolean }) {
               </button>
             </div>
             <div className="flex flex-row items-center gap-2 overflow-x-auto pb-1">
-              {CITIES_LIST.map((c) => {
-                const active = q.dest.toLowerCase() === c.toLowerCase();
-                return (
-                  <button
-                    key={c}
-                    type="button"
-                    onClick={() => {
-                      setQ((prev) => ({ ...prev, dest: c }));
-                      setDestOpen(false);
-                    }}
-                    className={`px-3.5 py-2 rounded-[8px] border text-sm font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                      active
-                        ? 'border-[#000000] bg-[#369BED] text-[#000000]'
-                        : 'border-black/15 bg-[#EFEAE1]/60 text-[#000000] hover:bg-[#E6F3FD]'
-                    }`}
-                  >
-                    <MapPin className={`w-3.5 h-3.5 ${active ? 'text-[#000000]' : 'text-[#369BED]'}`} />
-                    {c}
-                  </button>
-                );
-              })}
+              {Array.from(
+                new Set(
+                  S.properties
+                    .filter((p) => p.status === 'open')
+                    .flatMap((p) => [p.city, p.area])
+                    .map((s) => s.trim())
+                    .filter(Boolean)
+                )
+              )
+                .sort((a, b) => a.localeCompare(b))
+                .map((c) => {
+                  const active = q.dest.toLowerCase() === c.toLowerCase();
+                  return (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => {
+                        setQ((prev) => ({ ...prev, dest: c }));
+                        setDestOpen(false);
+                      }}
+                      className={`px-3.5 py-2 rounded-[8px] border text-sm font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                        active
+                          ? 'border-[#000000] bg-[#369BED] text-[#000000]'
+                          : 'border-black/15 bg-[#EFEAE1]/60 text-[#000000] hover:bg-[#E6F3FD]'
+                      }`}
+                    >
+                      <MapPin className={`w-3.5 h-3.5 ${active ? 'text-[#000000]' : 'text-[#369BED]'}`} />
+                      {c}
+                    </button>
+                  );
+                })}
             </div>
           </div>
         )}

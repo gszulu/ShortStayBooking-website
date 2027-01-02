@@ -37,7 +37,7 @@ function AccountTabs({ active }: { active: 'trips' | 'wishlist' | 'messages' | '
       {items.map(([id, label, Icon]) => (
         <a
           key={id}
-          href={`#${id}`}
+          href={`/${id}`}
           className={`min-h-[40px] px-4 rounded-full text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap shrink-0 ${
             active === id ? 'bg-[#003B95] text-white' : 'bg-[#F1F5F9] text-[#0F172A] hover:bg-[#E2E8F0]'
           }`}
@@ -118,7 +118,7 @@ export function TripsPage() {
                   return (
                     <a
                       key={b.ref}
-                      href={`#trip-${b.ref}`}
+                      href={`/trip/${encodeURIComponent(b.ref)}`}
                       className="bg-white border border-[#E2E8F0] rounded-[20px] p-3 flex items-center gap-4 hover:shadow-sm transition-shadow"
                     >
                       <div className="w-28 aspect-[4/3] rounded-[12px] overflow-hidden shrink-0 bg-[#F1F5F9]">
@@ -162,7 +162,7 @@ export function TripsPage() {
                 {title === 'Upcoming' && (
                   <>
                     {' '}
-                    <a href="#search" className="text-[#D90429] font-semibold">
+                    <a href="/search" className="text-[#D90429] font-semibold">
                       Find a stay
                     </a>
                   </>
@@ -383,7 +383,7 @@ export function TripDetailPage({ bookingRef }: { bookingRef: string }) {
               </p>
               {p && (
                 <a
-                  href={`#stay-${p.id}`}
+                  href={`/stays/${encodeURIComponent(p.id)}`}
                   className="inline-flex items-center min-h-[40px] px-5 rounded-full bg-[#FDE8EB] text-[#D90429] font-semibold text-sm"
                 >
                   View property
@@ -818,13 +818,13 @@ export function ProfilePage() {
           {S.me.hostActivated ? (
             <div className="flex flex-wrap gap-2">
               <a
-                href="#host"
+                href="/host"
                 className="inline-flex items-center min-h-[40px] px-5 rounded-[8px] bg-[#006CE4] text-white font-semibold text-sm"
               >
                 Host dashboard
               </a>
               <a
-                href="#host-onboarding"
+                href="/host/onboarding"
                 className="inline-flex items-center min-h-[40px] px-5 rounded-[8px] border border-[#E2E8F0] text-[#0F172A] font-semibold text-sm"
               >
                 Register property

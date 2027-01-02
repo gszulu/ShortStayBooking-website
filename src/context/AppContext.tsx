@@ -38,6 +38,18 @@ import {
   type UserProfileBundle,
 } from '../lib/firestoreSync';
 import { seed } from '../lib/seed';
+import {
+  CANONICAL_ORIGIN,
+  HOMEPAGE_DESCRIPTION,
+  HOMEPAGE_TITLE,
+  cityToSlug,
+  isNoIndexRoute,
+  legacyHashToPath,
+  pathToRoute,
+  routeToPath,
+  slugToCityLabel,
+  type RouteState,
+} from '../lib/routes';
 import type {
   AppState,
   AuditLogEntry,
@@ -181,43 +193,40 @@ function savePrefs(prefs: StoredPrefs): void {
 export type Zone = 'guest' | 'host' | 'admin';
 export type AuthIntent = 'list-property' | null;
 
-export interface RouteState {
-  name: string;
-  param: string;
-}
+export type { RouteState };
 
-const PREFIXES = ['stay', 'trip', 'booked'];
-
-export function parseHash(hash: string): RouteState {
-  const h = decodeURIComponent(hash.replace(/^#/, '')) || 'home';
-  for (const p of PREFIXES) {
-    if (h.startsWith(`${p}-`)) return { name: p, param: h.slice(p.length + 1) };
-  }
-  return { name: h, param: '' };
+function redirectLegacyHashIfNeeded(): boolean {
+  if (typeof window === 'undefined' || !window.location.hash) return false;
+  if (isSignInWithEmailLink(auth, window.location.href)) return false;
+  const target = legacyHashToPath(window.location.hash);
+  if (!target) return false;
+  window.history.replaceState(null, '', target);
+  return true;
 }
 
 export function parseLocation(): RouteState {
-  const path = window.location.pathname.replace(/\/+$/, '') || '/';
-  if (path === '/admin') {
-    const hashState = window.location.hash ? parseHash(window.location.hash) : null;
-    if (hashState && hashState.name.startsWith('admin')) return hashState;
-    return { name: 'admin', param: '' };
+  redirectLegacyHashIfNeeded();
+  return pathToRoute(window.location.pathname);
+}
+
+function setMetaTag(attr: 'name' | 'property', key: string, content: string): void {
+  let el = document.querySelector(`meta[${attr}="${key}"]`);
+  if (!el) {
+    el = document.createElement('meta');
+    el.setAttribute(attr, key);
+    document.head.appendChild(el);
   }
-  if (path.startsWith('/admin/')) {
-    const sub = path.slice('/admin/'.length).split('/')[0];
-    if (sub === 'reservations' || sub === 'bookings') return { name: 'admin-reservations', param: '' };
-    if (sub === 'calendar' || sub === 'rates') return { name: 'admin-calendar', param: '' };
-    if (sub === 'properties' || sub === 'listings') return { name: 'admin-properties', param: '' };
-    if (sub === 'complaints') return { name: 'admin-complaints', param: '' };
-    if (sub === 'refunds') return { name: 'admin-refunds', param: '' };
-    if (sub === 'payouts') return { name: 'admin-payouts', param: '' };
-    if (sub === 'users') return { name: 'admin-users', param: '' };
-    if (sub === 'audit') return { name: 'admin-audit', param: '' };
-    if (sub === 'inbox' || sub === 'messages') return { name: 'admin-inbox', param: '' };
-    if (sub === 'reviews') return { name: 'admin-reviews', param: '' };
-    return { name: 'admin', param: '' };
+  el.setAttribute('content', content);
+}
+
+function setCanonicalLink(href: string): void {
+  let el = document.querySelector('link[rel="canonical"]');
+  if (!el) {
+    el = document.createElement('link');
+    el.setAttribute('rel', 'canonical');
+    document.head.appendChild(el);
   }
-  return parseHash(window.location.hash);
+  el.setAttribute('href', href);
 }
 
 export function zoneOf(routeName: string): Zone {
@@ -306,8 +315,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [route, setRoute] = useState<RouteState>(() => parseLocation());
   const [q, setQ] = useState<SearchQuery>(() => {
     const prefs = loadPrefs(today);
+    const initRoute = parseLocation();
+    const params = new URLSearchParams(window.location.search);
+    const initialDest =
+      initRoute.name === 'destinations' && initRoute.param
+        ? slugToCityLabel(initRoute.param)
+        : params.get('dest') ?? 'Dar es Salaam';
     return {
-      dest: 'Dar es Salaam',
+      dest: initialDest,
       checkIn: prefs.checkIn || E.addDays(today, 7),
       checkOut: prefs.checkOut || E.addDays(today, 10),
       adults: 2,
@@ -386,15 +401,77 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [toastMsg]);
 
   useEffect(() => {
-    const onNavChange = () => {
-      setRoute(parseLocation());
+    const syncRouteFromLocation = () => {
+      redirectLegacyHashIfNeeded();
+      const next = pathToRoute(window.location.pathname);
+      setRoute(next);
+      if (next.name === 'destinations' && next.param) {
+        setQ((prev) => ({ ...prev, dest: slugToCityLabel(next.param) }));
+      } else if (next.name === 'search') {
+        const params = new URLSearchParams(window.location.search);
+        const destParam = params.get('dest');
+        if (destParam !== null) {
+          setQ((prev) => ({ ...prev, dest: destParam }));
+        }
+      }
       window.scrollTo(0, 0);
     };
-    window.addEventListener('hashchange', onNavChange);
-    window.addEventListener('popstate', onNavChange);
+
+    const onDocumentClick = (e: MouseEvent) => {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) {
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      const anchor = target?.closest('a[href]') as HTMLAnchorElement | null;
+      if (!anchor) return;
+      if (anchor.target && anchor.target !== '_self') return;
+      if (anchor.hasAttribute('download')) return;
+
+      const rawHref = anchor.getAttribute('href') || '';
+      if (!rawHref || rawHref.startsWith('mailto:') || rawHref.startsWith('tel:') || rawHref.startsWith('javascript:')) {
+        return;
+      }
+
+      if (rawHref.startsWith('#')) {
+        const redirected = legacyHashToPath(rawHref);
+        if (!redirected) return;
+        e.preventDefault();
+        window.history.pushState(null, '', redirected);
+        syncRouteFromLocation();
+        return;
+      }
+
+      let url: URL;
+      try {
+        url = new URL(anchor.href, window.location.origin);
+      } catch {
+        return;
+      }
+      if (url.origin !== window.location.origin) return;
+      if (
+        url.pathname === '/robots.txt' ||
+        url.pathname === '/sitemap.xml' ||
+        url.pathname.startsWith('/assets/')
+      ) {
+        return;
+      }
+
+      e.preventDefault();
+      const nextFull = `${url.pathname}${url.search}`;
+      const currentFull = `${window.location.pathname}${window.location.search}`;
+      if (nextFull !== currentFull || window.location.hash) {
+        window.history.pushState(null, '', nextFull);
+      }
+      syncRouteFromLocation();
+    };
+
+    window.addEventListener('hashchange', syncRouteFromLocation);
+    window.addEventListener('popstate', syncRouteFromLocation);
+    document.addEventListener('click', onDocumentClick);
     return () => {
-      window.removeEventListener('hashchange', onNavChange);
-      window.removeEventListener('popstate', onNavChange);
+      window.removeEventListener('hashchange', syncRouteFromLocation);
+      window.removeEventListener('popstate', syncRouteFromLocation);
+      document.removeEventListener('click', onDocumentClick);
     };
   }, []);
 
@@ -837,31 +914,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   };
 
   const go = (target: string) => {
-    const clean = target.replace(/^#/, '');
-    if (clean === 'admin' || clean.startsWith('admin-')) {
-      const sub = clean === 'admin' ? '' : `/${clean.slice('admin-'.length)}`;
-      const nextPath = `/admin${sub}`;
-      if (window.location.pathname !== nextPath || window.location.hash) {
-        window.history.pushState(null, '', nextPath);
+    const nextPath = routeToPath(target);
+    const currentFull = `${window.location.pathname}${window.location.search}`;
+    if (currentFull !== nextPath || window.location.hash) {
+      window.history.pushState(null, '', nextPath);
+    }
+    const url = new URL(nextPath, window.location.origin);
+    const next = pathToRoute(url.pathname);
+    setRoute(next);
+    if (next.name === 'destinations' && next.param) {
+      setQ((prev) => ({ ...prev, dest: slugToCityLabel(next.param) }));
+    } else if (next.name === 'search') {
+      const destParam = url.searchParams.get('dest');
+      if (destParam !== null) {
+        setQ((prev) => ({ ...prev, dest: destParam }));
       }
-      setRoute({ name: clean, param: '' });
-      window.scrollTo(0, 0);
-      return;
     }
-
-    const nextHash = `#${clean}`;
-    if (window.location.pathname.startsWith('/admin')) {
-      window.history.pushState(null, '', `/${nextHash}`);
-      setRoute(parseHash(nextHash));
-      window.scrollTo(0, 0);
-      return;
-    }
-
-    if (window.location.hash === nextHash) {
-      setRoute(parseHash(nextHash));
-    } else {
-      window.location.hash = nextHash;
-    }
+    window.scrollTo(0, 0);
   };
 
   const resetDemo = () => {
@@ -879,11 +948,80 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const zone = zoneOf(route.name);
 
   useEffect(() => {
-    document.title =
-      zone === 'admin'
-        ? 'ShortStay Extranet · Partner & Admin Console'
-        : `ShortStay.com · ${route.name === 'home' ? 'Find your next stay' : route.name.replace(/-/g, ' ')}`;
-  }, [route.name, zone]);
+    const openProps = S.properties.filter((p) => p.status === 'open');
+    const knownCities = Array.from(new Set(openProps.map((p) => p.city)));
+    const noindex = isNoIndexRoute(route.name);
+
+    let title = HOMEPAGE_TITLE;
+    let description = HOMEPAGE_DESCRIPTION;
+    let canonicalPath = '/';
+    let ogImage = '';
+
+    if (zone === 'admin') {
+      title = 'ShortStay Extranet · Partner & Admin Console';
+      description = 'ShortStay administration console.';
+      canonicalPath = window.location.pathname || '/admin';
+    } else if (route.name === 'home') {
+      title = HOMEPAGE_TITLE;
+      description = HOMEPAGE_DESCRIPTION;
+      canonicalPath = '/';
+      const firstImg = openProps.find((p) => p.imageUrls?.[0])?.imageUrls?.[0];
+      if (firstImg) ogImage = firstImg;
+    } else if (route.name === 'stay') {
+      const p = S.properties.find((x) => x.id === route.param);
+      if (p) {
+        title = `${p.name} — ${p.area}, ${p.city} | ShortStay.com`;
+        description = (p.about || `${p.type} in ${p.area}, ${p.city}.`).replace(/\s+/g, ' ').trim().slice(0, 160);
+        canonicalPath = `/stays/${encodeURIComponent(p.id)}`;
+        ogImage = p.imageUrls?.[0] || '';
+      } else {
+        title = 'Listing Not Found | ShortStay.com';
+        description = 'This listing could not be found on ShortStay.com.';
+        canonicalPath = `/stays/${encodeURIComponent(route.param)}`;
+      }
+    } else if (route.name === 'destinations') {
+      const cityName = slugToCityLabel(route.param, knownCities);
+      const slug = cityToSlug(cityName);
+      title = `Stays & Serviced Apartments in ${cityName} | ShortStay.com`;
+      description = `Browse available apartments, villas and short stays in ${cityName}. Compare nightly prices in USD and TZS.`;
+      canonicalPath = `/destinations/${slug}`;
+      const matchImg = openProps.find(
+        (p) => cityToSlug(p.city) === slug && p.imageUrls?.[0]
+      )?.imageUrls?.[0];
+      if (matchImg) ogImage = matchImg;
+    } else if (route.name === 'search') {
+      title = 'Search Stays in Tanzania | ShortStay.com';
+      description = 'Search available serviced apartments, villas and short stays across Tanzania.';
+      canonicalPath = '/search';
+    } else if (route.name === 'help') {
+      title = 'Help & Policies | ShortStay.com';
+      description = 'How bookings, cancellations, city tax, host commissions, and reviews work on ShortStay.com.';
+      canonicalPath = '/help';
+    } else if (route.name === 'not-found') {
+      title = 'Page Not Found | ShortStay.com';
+      description = 'The requested page could not be found on ShortStay.com.';
+      canonicalPath = window.location.pathname || '/';
+    } else {
+      const label = route.name.replace(/-/g, ' ');
+      title = `ShortStay.com · ${label}`;
+      canonicalPath = window.location.pathname || '/';
+    }
+
+    const canonicalUrl = `${CANONICAL_ORIGIN}${canonicalPath}`;
+    document.title = title;
+    setMetaTag('name', 'description', description);
+    setMetaTag('name', 'robots', noindex ? 'noindex, nofollow' : 'index, follow');
+    setMetaTag('property', 'og:title', title);
+    setMetaTag('property', 'og:description', description);
+    setMetaTag('property', 'og:url', canonicalUrl);
+    setMetaTag('name', 'twitter:title', title);
+    setMetaTag('name', 'twitter:description', description);
+    if (ogImage) {
+      setMetaTag('property', 'og:image', ogImage);
+      setMetaTag('name', 'twitter:image', ogImage);
+    }
+    setCanonicalLink(canonicalUrl);
+  }, [route.name, route.param, zone, S.properties]);
 
   return (
     <AppContext.Provider

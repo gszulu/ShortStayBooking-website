@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { routeToPath } from '../lib/routes';
 import {
   addDays,
   audit,
@@ -91,7 +92,7 @@ function HostLayout({ cur, children }: { cur: string; children: React.ReactNode 
             Your account does not have hosting enabled yet. Activate hosting to manage properties.
           </p>
           <a
-            href="#host-activation"
+            href="/host/activation"
             className="inline-flex items-center min-h-[44px] px-6 rounded-[8px] bg-[#003B95] text-white font-semibold text-sm"
           >
             Go to Host Account Activation
@@ -116,7 +117,7 @@ function HostLayout({ cur, children }: { cur: string; children: React.ReactNode 
           {HOST_NAV.map(([href, label, Icon]) => (
             <a
               key={href}
-              href={`#${href}`}
+              href={routeToPath(href)}
               className={`flex items-center gap-2.5 px-3 py-2.5 rounded-[12px] text-sm font-semibold whitespace-nowrap shrink-0 ${
                 cur === href
                   ? 'bg-[#FDE8EB] text-[#D90429]'
@@ -133,7 +134,7 @@ function HostLayout({ cur, children }: { cur: string; children: React.ReactNode 
             </a>
           ))}
           <a
-            href="#host-onboarding"
+            href="/host/onboarding"
             className="flex items-center gap-2.5 px-3 py-2.5 rounded-[12px] text-sm font-semibold text-[#475569] hover:bg-[#F1F5F9] whitespace-nowrap shrink-0 lg:mt-3"
           >
             <Plus className="w-4 h-4 shrink-0" />
@@ -199,7 +200,7 @@ export function HostTodayPage() {
         </div>
         {p && (
           <a
-            href={`#stay-${p.id}`}
+            href={`/stays/${encodeURIComponent(p.id)}`}
             className="min-h-[40px] px-4 rounded-full bg-[#FDE8EB] text-[#D90429] font-semibold text-sm inline-flex items-center gap-1.5"
           >
             <Eye className="w-4 h-4" />
@@ -217,7 +218,7 @@ export function HostTodayPage() {
         ].map(([label, val, href]) => (
           <a
             key={label}
-            href={`#${href}`}
+            href={routeToPath(href)}
             className="bg-white border border-[#E2E8F0] rounded-[20px] p-4 hover:shadow-xs transition-shadow"
           >
             <div className="text-[11px] font-bold uppercase tracking-wider text-[#475569]">{label}</div>
@@ -247,7 +248,7 @@ export function HostTodayPage() {
         <div className="bg-white border border-[#E2E8F0] rounded-[24px] p-5 space-y-3">
           <div className="flex items-center justify-between">
             <h3 className="font-display text-lg font-semibold">{p.name} · next 14 days</h3>
-            <a href="#host-calendar" className="text-sm font-semibold text-[#D90429]">
+            <a href="/host/calendar" className="text-sm font-semibold text-[#D90429]">
               Open calendar ›
             </a>
           </div>
@@ -344,7 +345,7 @@ export function HostTodayPage() {
           ].map(([text, href]) => (
             <a
               key={text}
-              href={`#${href}`}
+              href={routeToPath(href)}
               className="flex items-center gap-2 py-1 text-sm text-[#0F172A] hover:text-[#D90429]"
             >
               <Flag className="w-4 h-4 text-[#475569] shrink-0" />
@@ -1029,7 +1030,7 @@ export function HostListingsPage() {
       <div className="flex items-center justify-between">
         <h1 className="font-display text-3xl font-bold">Listings</h1>
         <a
-          href="#host-onboarding"
+          href="/host/onboarding"
           className="min-h-[40px] px-4 rounded-full bg-[#FDE8EB] text-[#D90429] font-semibold text-sm inline-flex items-center gap-1.5"
         >
           <Plus className="w-4 h-4" />
@@ -1128,7 +1129,7 @@ export function HostListingsPage() {
                 </div>
                 <div className="flex flex-wrap gap-2 pt-1">
                   <a
-                    href={`#stay-${p.id}`}
+                    href={`/stays/${encodeURIComponent(p.id)}`}
                     className="min-h-[34px] px-3.5 rounded-full border border-[#E2E8F0] text-xs font-semibold inline-flex items-center gap-1"
                   >
                     <Eye className="w-3.5 h-3.5" />

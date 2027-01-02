@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Building2,
   Check,
@@ -32,6 +32,7 @@ import { useApp } from '../context/AppContext';
 import { nightsBetween, quote, reviewScore, search } from '../lib/engine';
 import { formatCurrencyValue } from '../lib/currencies';
 import { t } from '../lib/i18n';
+import { CANONICAL_ORIGIN, cityToSlug, slugToCityLabel } from '../lib/routes';
 import type { PropertyType, Vibe } from '../types/shortstay';
 import { SearchBar, guestsLabel } from '../components/SearchBar';
 import { PinMap, PriceMap } from '../components/GoogleMaps';
@@ -147,61 +148,89 @@ export function HomePage() {
           </section>
         )}
 
-        {/* Section 2: Choose Destination (Horizontal Layout) */}
-        <section className="py-6">
-          <h2 className="font-display text-2xl font-bold text-[#000000]">Choose destination</h2>
-          <p className="text-sm text-[#5A6472] mt-0.5 mb-4">{t(lang, 'exploreSub')}</p>
-          <div className="flex flex-row gap-4 overflow-x-auto pb-2 lg:grid lg:grid-cols-5 lg:overflow-visible">
-            {EXPLORE_CITIES.map((c) => {
-              const count = openProps.filter((p) => p.city === c.name || p.area === c.name).length;
-              return (
-                <button
-                  key={c.name}
-                  type="button"
-                  onClick={() => goCity(c.name)}
-                  className="group relative min-w-[200px] lg:min-w-0 aspect-[4/3] rounded-[12px] overflow-hidden text-left cursor-pointer shadow-xs shrink-0"
-                >
-                  <SceneArtwork vibe={c.vibe} palette={c.palette} variant={2} />
-                  <div className="absolute inset-x-0 bottom-0 p-3.5 bg-gradient-to-t from-[#000000]/85 via-[#000000]/40 to-transparent text-white">
-                    <h3 className="font-display text-lg font-bold text-white">{c.name}</h3>
-                    <span className="text-xs text-white/90 tabular-nums">
-                      {count} propert{count === 1 ? 'y' : 'ies'}
-                    </span>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </section>
+        {/* Section 2: Choose Destination (hidden when 0 listings) */}
+        {(() => {
+          const seen = new Set<string>();
+          const cities: { name: string; vibe: Vibe; palette: number; count: number }[] = [];
+          for (const c of EXPLORE_CITIES) {
+            const count = openProps.filter(
+              (p) => cityToSlug(p.city) === cityToSlug(c.name) || cityToSlug(p.area) === cityToSlug(c.name)
+            ).length;
+            if (count > 0) {
+              seen.add(cityToSlug(c.name));
+              cities.push({ ...c, count });
+            }
+          }
+          for (const p of openProps) {
+            const slug = cityToSlug(p.city);
+            if (slug && !seen.has(slug)) {
+              seen.add(slug);
+              cities.push({
+                name: p.city,
+                vibe: p.vibe,
+                palette: p.palette,
+                count: openProps.filter((x) => cityToSlug(x.city) === slug).length,
+              });
+            }
+          }
+          if (cities.length === 0) return null;
+          return (
+            <section className="py-6">
+              <h2 className="font-display text-2xl font-bold text-[#000000]">Choose destination</h2>
+              <p className="text-sm text-[#5A6472] mt-0.5 mb-4">{t(lang, 'exploreSub')}</p>
+              <div className="flex flex-row gap-4 overflow-x-auto pb-2 lg:grid lg:grid-cols-5 lg:overflow-visible">
+                {cities.map((c) => (
+                  <a
+                    key={c.name}
+                    href={`/destinations/${cityToSlug(c.name)}`}
+                    className="group relative min-w-[200px] lg:min-w-0 aspect-[4/3] rounded-[12px] overflow-hidden text-left shadow-xs shrink-0 block"
+                  >
+                    <SceneArtwork vibe={c.vibe} palette={c.palette} variant={2} />
+                    <div className="absolute inset-x-0 bottom-0 p-3.5 bg-gradient-to-t from-[#000000]/85 via-[#000000]/40 to-transparent text-white">
+                      <h3 className="font-display text-lg font-bold text-white">{c.name}</h3>
+                      <span className="text-xs text-white/90 tabular-nums">
+                        {c.count} propert{c.count === 1 ? 'y' : 'ies'}
+                      </span>
+                    </div>
+                  </a>
+                ))}
+              </div>
+            </section>
+          );
+        })()}
 
-        {/* Section 3: Browse by property type (Horizontal Row) */}
-        <section className="py-6">
-          <h2 className="font-display text-2xl font-bold text-[#000000] mb-4">{t(lang, 'browseType')}</h2>
-          <div className="flex flex-row gap-4 overflow-x-auto pb-2 lg:grid lg:grid-cols-5 lg:overflow-visible">
-            {PROPERTY_TYPES.map(({ id, label, Icon }) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => {
-                  setQ((prev) => ({ ...prev, dest: '' }));
-                  window.sessionStorage.setItem('ss-type-filter', id);
-                  go('search');
-                }}
-                className="min-w-[180px] lg:min-w-0 bg-white border border-[#DBD6CE] rounded-[12px] p-4 text-left hover:border-[#369BED] hover:shadow-sm transition-all cursor-pointer flex items-center gap-3 shrink-0"
-              >
-                <span className="w-10 h-10 rounded-[8px] bg-[#E6F3FD] text-[#369BED] grid place-items-center shrink-0">
-                  <Icon className="w-5 h-5" />
-                </span>
-                <div>
-                  <div className="font-display font-semibold text-sm text-[#000000]">{label}</div>
-                  <div className="text-xs text-[#5A6472] tabular-nums">
-                    {openProps.filter((p) => p.type === id).length} stays
-                  </div>
-                </div>
-              </button>
-            ))}
-          </div>
-        </section>
+        {/* Section 3: Browse by property type (hidden when 0 listings) */}
+        {(() => {
+          const activeTypes = PROPERTY_TYPES.map((item) => ({
+            ...item,
+            count: openProps.filter((p) => p.type === item.id).length,
+          })).filter((item) => item.count > 0);
+          if (activeTypes.length === 0) return null;
+          return (
+            <section className="py-6">
+              <h2 className="font-display text-2xl font-bold text-[#000000] mb-4">{t(lang, 'browseType')}</h2>
+              <div className="flex flex-row gap-4 overflow-x-auto pb-2 lg:grid lg:grid-cols-5 lg:overflow-visible">
+                {activeTypes.map(({ id, label, Icon, count }) => (
+                  <a
+                    key={id}
+                    href={`/search?type=${encodeURIComponent(id)}`}
+                    className="min-w-[180px] lg:min-w-0 bg-white border border-[#DBD6CE] rounded-[12px] p-4 text-left hover:border-[#369BED] hover:shadow-sm transition-all flex items-center gap-3 shrink-0"
+                  >
+                    <span className="w-10 h-10 rounded-[8px] bg-[#E6F3FD] text-[#369BED] grid place-items-center shrink-0">
+                      <Icon className="w-5 h-5" />
+                    </span>
+                    <div>
+                      <div className="font-display font-semibold text-sm text-[#000000]">{label}</div>
+                      <div className="text-xs text-[#5A6472] tabular-nums">
+                        {count} stay{count === 1 ? '' : 's'}
+                      </div>
+                    </div>
+                  </a>
+                ))}
+              </div>
+            </section>
+          );
+        })()}
 
         {/* Section 4: Homes guests love */}
         <section className="py-6">
@@ -234,7 +263,7 @@ export function HomePage() {
             </div>
             {S.me.signedIn ? (
               <a
-                href="#trips"
+                href="/trips"
                 className="min-h-[40px] px-5 rounded-[6px] bg-[#369BED] hover:bg-[#228BE6] text-[#000000] font-semibold text-sm inline-flex items-center justify-center whitespace-nowrap shrink-0"
               >
                 {t(lang, 'myTrips')}
@@ -270,8 +299,8 @@ export function HomePage() {
   );
 }
 
-export function SearchPage() {
-  const { S, q, today, go } = useApp();
+export function SearchPage({ cityParam }: { cityParam?: string } = {}) {
+  const { S, q, setQ, today, go } = useApp();
   const [budget, setBudget] = useState(400);
   const [freeCancel, setFreeCancel] = useState(false);
   const [breakfast, setBreakfast] = useState(false);
@@ -279,6 +308,11 @@ export function SearchPage() {
   const [parking, setParking] = useState(false);
   const [pool, setPool] = useState(false);
   const [types, setTypes] = useState<PropertyType[]>(() => {
+    const params = new URLSearchParams(window.location.search);
+    const typeFromUrl = params.get('type') as PropertyType | null;
+    if (typeFromUrl && PROPERTY_TYPES.some((t) => t.id === typeFromUrl)) {
+      return [typeFromUrl];
+    }
     const pre = window.sessionStorage.getItem('ss-type-filter') as PropertyType | null;
     if (pre) {
       window.sessionStorage.removeItem('ss-type-filter');
@@ -291,6 +325,16 @@ export function SearchPage() {
   const [mapMode, setMapMode] = useState(false);
   const [mapPick, setMapPick] = useState<string | null>(null);
   const [refineOpen, setRefineOpen] = useState(false);
+
+  const openProps = S.properties.filter((p) => p.status === 'open');
+  const knownCities = Array.from(new Set(openProps.map((p) => p.city)));
+  const resolvedCity = cityParam ? slugToCityLabel(cityParam, knownCities) : '';
+
+  useEffect(() => {
+    if (resolvedCity) {
+      setQ((prev) => (prev.dest === resolvedCity ? prev : { ...prev, dest: resolvedCity }));
+    }
+  }, [resolvedCity, setQ]);
 
   const hasFac = (p: (typeof S.properties)[number], word: string) =>
     Object.values(p.facilities)
@@ -377,24 +421,32 @@ export function SearchPage() {
         </div>
       </div>
 
-      <div>
-        <div className="text-xs font-bold uppercase tracking-wider text-[#5A6472] mb-2">Property type</div>
-        <div className="space-y-2">
-          {PROPERTY_TYPES.map(({ id }) => (
-            <label key={id} className="flex items-center gap-2.5 min-h-[34px] text-sm cursor-pointer">
-              <input
-                type="checkbox"
-                checked={types.includes(id)}
-                onChange={(e) =>
-                  setTypes((prev) => (e.target.checked ? [...prev, id] : prev.filter((x) => x !== id)))
-                }
-                className="w-4 h-4 accent-[#369BED]"
-              />
-              <span>{id}</span>
-            </label>
-          ))}
-        </div>
-      </div>
+      {(() => {
+        const visibleTypes = PROPERTY_TYPES.filter(
+          ({ id }) => types.includes(id) || openProps.some((p) => p.type === id)
+        );
+        if (visibleTypes.length === 0) return null;
+        return (
+          <div>
+            <div className="text-xs font-bold uppercase tracking-wider text-[#5A6472] mb-2">Property type</div>
+            <div className="space-y-2">
+              {visibleTypes.map(({ id }) => (
+                <label key={id} className="flex items-center gap-2.5 min-h-[34px] text-sm cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={types.includes(id)}
+                    onChange={(e) =>
+                      setTypes((prev) => (e.target.checked ? [...prev, id] : prev.filter((x) => x !== id)))
+                    }
+                    className="w-4 h-4 accent-[#369BED]"
+                  />
+                  <span>{id}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+        );
+      })()}
 
       <div>
         <div className="text-xs font-bold uppercase tracking-wider text-[#5A6472] mb-2">Review score</div>
@@ -463,9 +515,15 @@ export function SearchPage() {
         <section className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="font-display text-2xl font-bold text-[#000000]">
-                {q.dest || 'Tanzania'}: {rows.length} propert{rows.length === 1 ? 'y' : 'ies'} found
-              </h2>
+              {resolvedCity ? (
+                <h1 className="font-display text-2xl font-bold text-[#000000]">
+                  {resolvedCity}: {rows.length} propert{rows.length === 1 ? 'y' : 'ies'} found
+                </h1>
+              ) : (
+                <h1 className="font-display text-2xl font-bold text-[#000000]">
+                  {q.dest || 'Tanzania'}: {rows.length} propert{rows.length === 1 ? 'y' : 'ies'} found
+                </h1>
+              )}
               <p className="text-sm text-[#5A6472]">
                 {fmtDate(q.checkIn)} – {fmtDate(q.checkOut)} · {nights} night{nights === 1 ? '' : 's'} ·{' '}
                 {guestsLabel(q.adults, q.children.length, q.rooms)}
@@ -618,7 +676,7 @@ export function SearchPage() {
                 {picked && pickedScore && (
                   <div className="absolute left-3 right-3 bottom-8 sm:right-auto sm:w-[340px] bg-white rounded-[16px] shadow-lg p-3 flex gap-3">
                     <a
-                      href={`#stay-${picked.p.id}`}
+                      href={`/stays/${encodeURIComponent(picked.p.id)}`}
                       className="block relative w-24 h-24 shrink-0 rounded-[12px] overflow-hidden bg-[#EFEAE1]"
                     >
                       <PropertyPhoto
@@ -630,7 +688,7 @@ export function SearchPage() {
                       />
                     </a>
                     <div className="min-w-0 flex-1 space-y-1 pr-6">
-                      <a href={`#stay-${picked.p.id}`} className="block font-display font-semibold leading-tight hover:underline">
+                      <a href={`/stays/${encodeURIComponent(picked.p.id)}`} className="block font-display font-semibold leading-tight hover:underline">
                         {picked.p.name}
                       </a>
                       <div className="text-xs text-[#5A6472]">
@@ -667,7 +725,7 @@ export function SearchPage() {
                     className="bg-white border border-[#DBD6CE] rounded-[24px] p-3.5 grid grid-cols-1 md:grid-cols-[240px_minmax(0,1fr)_auto] gap-4 items-stretch shadow-xs"
                   >
                     <a
-                      href={`#stay-${p.id}`}
+                      href={`/stays/${encodeURIComponent(p.id)}`}
                       className="block relative aspect-[4/3] rounded-[16px] overflow-hidden bg-[#EFEAE1]"
                     >
                       <PropertyPhoto
@@ -684,7 +742,7 @@ export function SearchPage() {
 
                     <div className="flex flex-col justify-between py-1 space-y-2">
                       <div>
-                        <a href={`#stay-${p.id}`} className="inline-flex items-center gap-2 hover:underline">
+                        <a href={`/stays/${encodeURIComponent(p.id)}`} className="inline-flex items-center gap-2 hover:underline">
                           <h3 className="font-display text-xl font-semibold text-[#000000]">{p.name}</h3>
                           <span className="inline-flex text-[#369BED]">
                             {Array.from({ length: p.quality }).map((_, i) => (
@@ -761,7 +819,7 @@ export function SearchPage() {
                           />
                           <div className="text-xs text-[#5A6472]">+ city tax {fmtUSD2(best.cityTaxUSD)}</div>
                           <a
-                            href={`#stay-${p.id}`}
+                            href={`/stays/${encodeURIComponent(p.id)}`}
                             className="mt-2 min-h-[38px] px-4 rounded-full bg-[#369BED] hover:bg-[#228BE6] text-[#000000] text-sm font-semibold inline-flex items-center gap-1 whitespace-nowrap"
                           >
                             See availability
@@ -772,7 +830,7 @@ export function SearchPage() {
                         <div className="space-y-2">
                           <div className="text-xs font-semibold text-[#B91C1C]">Sold out or closed for your dates</div>
                           <a
-                            href={`#stay-${p.id}`}
+                            href={`/stays/${encodeURIComponent(p.id)}`}
                             className="min-h-[36px] px-4 rounded-full border border-[#DBD6CE] text-sm font-semibold inline-flex items-center"
                           >
                             View
@@ -842,7 +900,7 @@ export function PropertyPage({ id }: { id: string }) {
       <div className="max-w-[1280px] mx-auto px-4 py-12">
         <div className="bg-white border border-[#DBD6CE] rounded-[24px] p-12 text-center space-y-3">
           <h2 className="font-display text-2xl font-bold">Listing not found</h2>
-          <a href="#search" className="inline-block px-5 py-2.5 rounded-full bg-[#369BED] hover:bg-[#228BE6] text-[#000000] font-semibold">
+          <a href="/search" className="inline-block px-5 py-2.5 rounded-full bg-[#369BED] hover:bg-[#228BE6] text-[#000000] font-semibold">
             Back to search
           </a>
         </div>
@@ -915,11 +973,12 @@ export function PropertyPage({ id }: { id: string }) {
   };
 
   const copyShare = async () => {
+    const shareUrl = `${CANONICAL_ORIGIN}/stays/${encodeURIComponent(p.id)}`;
     try {
-      await navigator.clipboard.writeText(`https://shortstay.com/stays/${p.id}`);
+      await navigator.clipboard.writeText(shareUrl);
       toast('Link copied — share it on WhatsApp');
     } catch {
-      toast(`shortstay.com/stays/${p.id}`);
+      toast(shareUrl);
     }
   };
 

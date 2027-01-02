@@ -48,7 +48,7 @@ export class ErrorBoundary extends React.Component<
               type="button"
               onClick={() => {
                 this.setState({ hasError: false, message: '' });
-                window.location.hash = '#home';
+                window.history.replaceState(null, '', '/');
                 window.location.reload();
               }}
               className="min-h-[42px] px-5 rounded-[8px] bg-[#006CE4] hover:bg-[#0057B8] text-white text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
